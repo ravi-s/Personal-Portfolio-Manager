@@ -20,6 +20,13 @@ export type ResolvedPrice = {
     listingId?: number;
 };
 
+export type PriceResolutionOutcome =
+    | { status: "RESOLVED"; price: ResolvedPrice }
+    | { status: "MISSING_SECURITY" }
+    | { status: "MISSING_LISTING" }
+    | { status: "MISSING_PRICE" }
+    | { status: "MISSING_NAV" };
+
 /** Resolves historical prices using the data source appropriate to each asset type. */
 export class PriceResolver {
     private readonly securityRepository: SecurityRepository;
@@ -33,16 +40,38 @@ export class PriceResolver {
     }
 
     /**
-     * Resolves the latest price on or before the requested valuation date.
-     * Returns undefined when the security or applicable price data is unavailable.
+     * Compatibility method for existing callers.
+     * Missing listings continue to throw; missing prices return undefined.
      */
     resolve(request: PriceResolutionRequest): ResolvedPrice | undefined {
+        const outcome = this.resolveWithStatus(request);
+
+        if (outcome.status === "RESOLVED") {
+            return outcome.price;
+        }
+
+        if (outcome.status === "MISSING_LISTING") {
+            throw new Error(
+                `Listing not found for security ${request.securityId} on ${request.exchangeCode}`
+            );
+        }
+
+        return undefined;
+    }
+
+    /**
+     * Resolves the latest price on or before the requested valuation date,
+     * returning an explicit outcome when market data is unavailable.
+     */
+    resolveWithStatus(
+        request: PriceResolutionRequest
+    ): PriceResolutionOutcome {
         const security = this.securityRepository.findAssetTypeById(
             request.securityId
         );
 
         if (!security) {
-            return undefined;
+            return { status: "MISSING_SECURITY" };
         }
 
         switch (security.asset_type) {
@@ -58,7 +87,7 @@ export class PriceResolver {
     /** Resolves an equity or ETF price through its listing on the requested exchange. */
     private resolveMarketPrice(
         request: PriceResolutionRequest
-    ): ResolvedPrice | undefined {
+    ): PriceResolutionOutcome {
         const exchangeCode = request.exchangeCode;
 
         if (!exchangeCode) {
@@ -74,9 +103,7 @@ export class PriceResolver {
             );
 
         if (!listing) {
-            throw new Error(
-                `Listing not found for security ${request.securityId} on ${exchangeCode}`
-            );
+            return { status: "MISSING_LISTING" };
         }
 
         const price = this.marketPriceRepository.findLatestOnOrBefore(
@@ -85,34 +112,40 @@ export class PriceResolver {
         );
 
         if (!price) {
-            return undefined;
+            return { status: "MISSING_PRICE" };
         }
 
         return {
-            securityId: request.securityId,
-            value: price.close_price,
-            effectiveDate: price.price_date,
-            listingId: listing.listing_id,
+            status: "RESOLVED",
+            price: {
+                securityId: request.securityId,
+                value: price.close_price,
+                effectiveDate: price.price_date,
+                listingId: listing.listing_id,
+            },
         };
     }
 
     /** Resolves a mutual fund's NAV on or before the requested valuation date. */
     private resolveNav(
         request: PriceResolutionRequest
-    ): ResolvedPrice | undefined {
+    ): PriceResolutionOutcome {
         const nav = this.navRepository.findLatestOnOrBefore(
             request.securityId,
             request.valuationDate
         );
 
         if (!nav) {
-            return undefined;
+            return { status: "MISSING_NAV" };
         }
 
         return {
-            securityId: request.securityId,
-            value: nav.nav,
-            effectiveDate: nav.nav_date,
+            status: "RESOLVED",
+            price: {
+                securityId: request.securityId,
+                value: nav.nav,
+                effectiveDate: nav.nav_date,
+            },
         };
     }
 }

@@ -165,7 +165,6 @@ describe("Portfolio routes", () => {
     });
 
     it("returns portfolio valuation as of a date", async () => {
-
         const response = await app.inject({
             method: "GET",
             url: `/api/portfolios/${portfolioId}/valuation?date=2026-09-23&exchange=NSE`,
@@ -175,9 +174,6 @@ describe("Portfolio routes", () => {
         });
 
         expect(response.statusCode).toBe(200);
-
-
-
         expect(response.json()).toEqual({
             portfolio_id: portfolioId,
             date: "2026-09-23",
@@ -185,19 +181,24 @@ describe("Portfolio routes", () => {
             positions: [
                 {
                     security_id: securityId,
+                    security_name: "Test Security",
+                    asset_type: "EQUITY",
                     listing_id: listingId,
                     quantity: 100,
+                    valuation_status: "VALUED",
                     close_price: 2650,
                     price: 2650,
                     price_effective_date: "2026-09-23",
                     market_value: 265000,
                 },
             ],
+            known_market_value: 265000,
+            valuation_status: "COMPLETE",
             total_market_value: 265000,
         });
     });
 
-    it("returns 422 when historical price is unavailable", async () => {
+    it("returns a partial valuation when historical price is unavailable", async () => {
         const response = await app.inject({
             method: "GET",
             url: `/api/portfolios/${portfolioId}/valuation?date=2026-09-22&exchange=NSE`,
@@ -206,10 +207,26 @@ describe("Portfolio routes", () => {
             },
         });
 
-        expect(response.statusCode).toBe(422);
-
+        expect(response.statusCode).toBe(200);
         expect(response.json()).toEqual({
-            error: `Historical price not found for listing ${listingId} on 2026-09-22`,
+            portfolio_id: portfolioId,
+            date: "2026-09-22",
+            exchange: "NSE",
+            positions: [
+                {
+                    security_id: securityId,
+                    security_name: "Test Security",
+                    asset_type: "EQUITY",
+                    quantity: 100,
+                    valuation_status: "MISSING_PRICE",
+                    price: null,
+                    price_effective_date: null,
+                    market_value: null,
+                },
+            ],
+            known_market_value: 0,
+            valuation_status: "PARTIAL",
+            total_market_value: null,
         });
     });
 
@@ -229,6 +246,8 @@ describe("Portfolio routes", () => {
             date: "2026-09-21",
             exchange: "NSE",
             positions: [],
+            known_market_value: 0,
+            valuation_status: "COMPLETE",
             total_market_value: 0,
         });
     });
@@ -264,14 +283,19 @@ describe("Portfolio routes", () => {
             positions: [
                 {
                     security_id: securityId,
+                    security_name: "Test Security",
+                    asset_type: "EQUITY",
                     listing_id: listingId,
                     quantity: 100,
+                    valuation_status: "VALUED",
                     close_price: 2650,
                     price: 2650,
                     price_effective_date: "2026-09-23",
                     market_value: 265000,
                 },
             ],
+            known_market_value: 265000,
+            valuation_status: "COMPLETE",
             total_market_value: 265000,
         });
     });

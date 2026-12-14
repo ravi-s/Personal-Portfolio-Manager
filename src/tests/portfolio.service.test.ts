@@ -76,8 +76,18 @@ describe("PortfolioService", () => {
             .prepare(`
                 INSERT INTO portfolios (user_id, name)
                 VALUES (1, 'Test Mutual Fund Portfolio')
-    `)
+    `       )
             .run();
+
+        testDb.prepare(`
+            INSERT INTO portfolios (user_id, name)
+            VALUES (1, 'Test Mutual Fund Portfolio Without NAV')
+`       ).run();
+
+        testDb.prepare(`
+            INSERT INTO portfolios (user_id, name)
+            VALUES (1, 'Test Mixed Valuation Portfolio')
+`       ).run();
 
         const transactionService = new TransactionService(testDb);
 
@@ -121,6 +131,25 @@ describe("PortfolioService", () => {
                 VALUES (?, 1, 'TCS')
             `)
             .run(noPriceSecurity.lastInsertRowid);
+
+        // Portfolio 8: one priced and one unpriced holding.
+        transactionService.create(
+            8,
+            Number(security.lastInsertRowid),
+            'BUY',
+            1,
+            2500,
+            '2026-09-22'
+        );
+
+        transactionService.create(
+            8,
+            Number(noPriceSecurity.lastInsertRowid),
+            'BUY',
+            10,
+            3500,
+            '2026-09-22'
+        );
 
         transactionService.create(
             2,
@@ -288,6 +317,20 @@ describe("PortfolioService", () => {
             "2026-09-24"
         );
 
+        const mutualFundWithoutNav = testDb.prepare(`
+            INSERT INTO securities (name, isin, asset_type)
+            VALUES (?, ?, 'MUTUAL_FUND')
+        `).run('Mutual Fund Without NAV', 'TESTMF0000002');
+
+        transactionService.create(
+            7,
+            Number(mutualFundWithoutNav.lastInsertRowid),
+            'BUY',
+            25,
+            100,
+            '2026-09-22'
+        );
+
         marketPriceService.create(
             "NSE",
             "WIPRO",
@@ -310,6 +353,8 @@ describe("PortfolioService", () => {
         );
 
         expect(result.total_market_value).toBe(265000);
+        expect(result.known_market_value).toBe(265000);
+        expect(result.valuation_status).toBe("COMPLETE");
     });
 
     it("uses the net quantity after a SELL transaction rather than the original buy quantity", () => {
@@ -323,25 +368,32 @@ describe("PortfolioService", () => {
         expect(result.total_market_value).toBe(100 * 2650);
     });
 
-    it("throws when a held security has no historical price for the requested date", () => {
-        expect(() =>
-            portfolioService.getPortfolioValuation(
-                2,
-                "2026-09-23",
-                "NSE"
-            )
-        ).toThrow(/Historical price not found for listing \d+ on 2026-09-23/);
+    it("returns a partial valuation when a held equity has no historical price", () => {
+        const result = portfolioService.getPortfolioValuation(
+            2,
+            "2026-09-23",
+            "NSE"
+        );
+
+        expect(result.valuation_status).toBe("PARTIAL");
+        expect(result.total_market_value).toBeNull();
+        expect(result.known_market_value).toBe(0);
+        expect(result.positions).toHaveLength(1);
+        expect(result.positions[0]?.valuation_status).toBe("MISSING_PRICE");
+        expect(result.positions[0]?.market_value).toBeNull();
     });
 
-    it("throws when a held security has no listing on the requested exchange", () => {
-        expect(() =>
-            portfolioService.getPortfolioValuation(
-                3,
-                "2026-09-23",
-                "NSE"
-            )
-        ).toThrow(/Listing not found for security \d+ on NSE/);
-    });
+    it("returns a partial valuation when a held equity has no listing on the requested exchange", () => {
+        const result = portfolioService.getPortfolioValuation(
+            3,
+            "2026-09-23",
+            "NSE"
+        );
+
+        expect(result.valuation_status).toBe("PARTIAL");
+        expect(result.total_market_value).toBeNull();
+        expect(result.positions[0]?.valuation_status).toBe("MISSING_LISTING");
+    });;
 
     it("aggregates market value across multiple priced holdings", () => {
         const result = portfolioService.getPortfolioValuation(
@@ -392,5 +444,49 @@ describe("PortfolioService", () => {
         expect(result.positions[0]?.price_effective_date)
             .toBe("2026-09-22");
         expect(result.total_market_value).toBe(10250);
+        expect(result.known_market_value).toBe(10250);
+        expect(result.valuation_status).toBe("COMPLETE");
+
     });
+
+    it("returns a complete zero valuation when there are no holdings", () => {
+        const result = portfolioService.getPortfolioValuation(
+            1,
+            "2026-09-21",
+            "NSE"
+        );
+
+        expect(result.valuation_status).toBe("COMPLETE");
+        expect(result.total_market_value).toBe(0);
+        expect(result.known_market_value).toBe(0);
+        expect(result.positions).toHaveLength(0);
+    });
+
+    it("returns a partial valuation when a mutual fund has no NAV", () => {
+        const result = portfolioService.getPortfolioValuation(
+            7,
+            "2026-09-23",
+            "NSE"
+        );
+
+        expect(result.valuation_status).toBe("PARTIAL");
+        expect(result.total_market_value).toBeNull();
+        expect(result.known_market_value).toBe(0);
+        expect(result.positions[0]?.valuation_status).toBe("MISSING_NAV");
+        expect(result.positions[0]?.market_value).toBeNull();
+    });
+
+    it("does not present a known subtotal as total value when only some holdings are priced", () => {
+        const result = portfolioService.getPortfolioValuation(
+            8,
+            "2026-09-23",
+            "NSE"
+        );
+
+        expect(result.valuation_status).toBe("PARTIAL");
+        expect(result.total_market_value).toBeNull();
+        expect(result.known_market_value).toBe(2650);
+        expect(result.positions).toHaveLength(2);
+    });
+
 });

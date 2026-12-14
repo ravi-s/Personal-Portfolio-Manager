@@ -317,6 +317,12 @@ export async function portfolioRoutes(
                     date,
                     exchange
                 );
+                if (valuation.valuation_status === "PARTIAL") {
+                    return reply.code(422).send({
+                        error: "Portfolio valuation is incomplete. XIRR cannot be calculated.",
+                        valuation,
+                    });
+                }
                 const dividends =
                     investmentEventService.getDividendCashFlows(portfolioId);
 
