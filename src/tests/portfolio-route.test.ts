@@ -1,6 +1,6 @@
 import Fastify, { type FastifyInstance } from "fastify";
 import Database from "better-sqlite3";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { MarketPriceService } from "../services/market-price.js";
 import { InvestmentEventService } from "../services/investment-event.js";
 import { InvestmentEventRepository } from "../repositories/investment-event.js";
@@ -10,6 +10,7 @@ import { portfolioRoutes } from "../routes/portfolio.js";
 import { runMigrations } from "../db/migration-runner.ts";
 import { PortfolioService } from "../services/portfolio.js";
 import { TransactionService } from "../services/transaction.ts";
+import { PortfolioPerformanceService } from "../services/portfolio-performance.js";
 
 import cookie from "@fastify/cookie";
 import { SessionService } from "../services/session.js";
@@ -22,6 +23,7 @@ describe("Portfolio routes", () => {
     let transactionService: TransactionService;
     let marketPriceService: MarketPriceService;
     let sessionService: SessionService;
+    let performanceService: PortfolioPerformanceService;
 
     let portfolioId: number;
     let otherUserPortfolioId: number;
@@ -99,6 +101,7 @@ describe("Portfolio routes", () => {
             transactionService,
             new DividendService(),
         );
+        performanceService = new PortfolioPerformanceService();
 
 
         app = Fastify();
@@ -110,6 +113,7 @@ describe("Portfolio routes", () => {
             transactionService,
             investmentEventService,
             sessionService,
+            performanceService,
         });
     });
 
@@ -198,6 +202,7 @@ describe("Portfolio routes", () => {
         });
     });
 
+
     it("returns a partial valuation when historical price is unavailable", async () => {
         const response = await app.inject({
             method: "GET",
@@ -208,6 +213,7 @@ describe("Portfolio routes", () => {
         });
 
         expect(response.statusCode).toBe(200);
+
         expect(response.json()).toEqual({
             portfolio_id: portfolioId,
             date: "2026-09-22",
@@ -348,6 +354,54 @@ describe("Portfolio routes", () => {
         // (₹265,000 / ₹250,000) - 1 = 6% over exactly one year.
         expect(body.xirr).toBeCloseTo(0.06, 6);
     });
+
+
+    it("rejects portfolio performance when valuation is partial without calculating XIRR", async () => {
+        const testPortfolioId = Number(
+            db.prepare(`
+            INSERT INTO portfolios (user_id, name)
+            VALUES (1, ?)
+        `).run("Portfolio Partial Valuation Performance Test").lastInsertRowid
+        );
+
+        // The holding exists, but no market price is available on this date.
+        transactionService.create(
+            testPortfolioId,
+            securityId,
+            "BUY",
+            10,
+            2500,
+            "2026-09-22"
+        );
+
+        const calculateXirrSpy = vi.spyOn(
+            performanceService,
+            "calculateXirr"
+        );
+
+        const response = await app.inject({
+            method: "GET",
+            url: `/api/portfolios/${testPortfolioId}/performance?date=2026-09-22&exchange=NSE`,
+            headers: {
+                cookie: await authenticatedCookie(),
+            },
+        });
+
+        expect(response.statusCode).toBe(422);
+
+        expect(response.json()).toMatchObject({
+            error: "Portfolio valuation is incomplete. XIRR cannot be calculated.",
+            valuation: {
+                valuation_status: "PARTIAL",
+                total_market_value: null,
+            },
+        });
+
+        expect(calculateXirrSpy).not.toHaveBeenCalled();
+
+        calculateXirrSpy.mockRestore();
+    });
+
 
     it("calculates portfolio XIRR including SELL proceeds", async () => {
         const testPortfolioId = Number(
