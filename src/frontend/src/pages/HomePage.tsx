@@ -310,9 +310,9 @@ function HomePage() {
 					{allocationBase > 0 && (
 						/* Allocation excludes positions without a market value. */
 						<section
-  aria-label="Asset allocation"
-  className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm"
->
+							aria-label="Asset allocation"
+							className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm"
+						>
 							<h3 className="text-lg font-semibold text-slate-900">
 								Asset allocation
 							</h3>
