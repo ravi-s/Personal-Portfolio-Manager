@@ -1,0 +1,31 @@
+{
+	"fixtureName": "consolidated_current_holdings_transactions_2018_2026.csv",
+	"fixtureVersion": "2026-12-07",
+	"description": "Frozen Zerodha mutual fund historical transaction baseline",
+	"provider": "ZERODHA",
+	"reportType": "MUTUAL_FUND_TRANSACTIONS",
+	"expected": {
+		"totalTransactions": 488,
+		"transactionTypes": {
+			"BUY": 404,
+			"SELL": 84
+		},
+		"uniqueTradeIds": 488,
+		"distinctIsins": 10,
+		"sourceRowNumbers": {
+			"first": 2,
+			"last": 489
+		},
+		"distinctExecutions": {
+			"isin": "INF109K01W82",
+			"date": "2026-05-05",
+			"type": "BUY",
+			"quantity": 71.157,
+			"price": 70.2634,
+			"tradeIds": ["2688518626", "2694779745"]
+		}
+	},
+	"coverage": {
+		"through": "2026-12-07"
+	}
+}

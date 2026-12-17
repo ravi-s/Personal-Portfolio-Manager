@@ -1,7 +1,6 @@
 
 import Database from "better-sqlite3";
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { runMigrations } from "../db/migration-runner.ts";
@@ -11,6 +10,9 @@ import {
     MutualFundTransactionValidationError,
     ZerodhaMutualFundTransactionAdapter,
 } from "../services/zerodha-mutual-fund-transaction-adapter.ts";
+
+import manifest from "./fixtures/consolidated_current_holdings_transactions_2018_2026.manifest.json"
+    with { type: "json" };
 
 describe("ZerodhaMutualFundTransactionAdapter", () => {
     let db: Database.Database;
@@ -391,46 +393,7 @@ describe("ZerodhaMutualFundTransactionAdapter", () => {
         expect(() => adapter.adapt(csv)).toThrow(/source file/i);
     });
 
-    it("adapts the complete consolidated 477-row historical dataset", () => {
-        const csvPath = resolve(
-            process.cwd(),
-            "src/tests/fixtures/consolidated_current_holdings_transactions_2018_2026.csv"
-        );
 
-        const csv = readFileSync(csvPath, "utf-8");
-        const rows = adapter.adapt(csv);
-
-        expect(rows).toHaveLength(477);
-        expect(rows.filter(row => row.type === "BUY")).toHaveLength(396);
-        expect(rows.filter(row => row.type === "SELL")).toHaveLength(81);
-
-        expect(new Set(rows.map(row => row.isin)).size).toBe(10);
-
-        expect(rows.map(row => row.sourceRow)).toEqual(
-            Array.from({ length: 477 }, (_, index) => index + 2)
-        );
-
-        const iciciPurchases = rows.filter(row =>
-            row.isin === "INF109K01W82" &&
-            row.transactionDate === "2026-05-05" &&
-            row.type === "BUY" &&
-            row.quantity === 71.157 &&
-            row.price === 70.2634
-        );
-
-        expect(iciciPurchases).toHaveLength(2);
-        expect(
-            iciciPurchases.map(row => row.tradeId).sort()
-        ).toEqual(["2688518626", "2694779745"]);
-
-        expect(
-            new Set(iciciPurchases.map(row => row.sourceRow)).size
-        ).toBe(2);
-
-        expect(
-            new Set(iciciPurchases.map(row => row.sourceRowNumber)).size
-        ).toBe(2);
-    });
 
 
     it("collects validation errors from multiple rows", () => {

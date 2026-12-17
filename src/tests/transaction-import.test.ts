@@ -1090,7 +1090,7 @@ describe("Transaction CSV import", () => {
     });
 
 
-    it("stages all 477 Zerodha transactions with complete provenance", async () => {
+    it("stages all latest consolidated Zerodha transactions with complete provenance", async () => {
         const csv = await readFile(
             new URL(
                 "./fixtures/consolidated_current_holdings_transactions_2018_2026.csv",
@@ -1105,7 +1105,7 @@ describe("Transaction CSV import", () => {
         );
         const adaptedTransactions = adapter.adapt(csv);
 
-        expect(adaptedTransactions).toHaveLength(477);
+        expect(adaptedTransactions).toHaveLength(488);
 
         // Stage through the shared CSV staging workflow.
         const result = importService.stageCsv(
@@ -1123,11 +1123,11 @@ describe("Transaction CSV import", () => {
             report_type: "MUTUAL_FUND_TRANSACTIONS",
         });
 
-        expect(result.items).toHaveLength(477);
+        expect(result.items).toHaveLength(488);
 
         // Verify transaction type counts.
-        expect(result.items.filter(item => item.type === "BUY")).toHaveLength(396);
-        expect(result.items.filter(item => item.type === "SELL")).toHaveLength(81);
+        expect(result.items.filter(item => item.type === "BUY")).toHaveLength(404);
+        expect(result.items.filter(item => item.type === "SELL")).toHaveLength(84);
 
         // Verify all five provenance fields and source-row positioning.
         expect(
@@ -1166,7 +1166,7 @@ describe("Transaction CSV import", () => {
             new Set(iciciPurchases.map(item => item.source_row_number)).size
         ).toBe(2);
 
-        // Verify exactly one staged batch and 477 persisted items.
+        // Verify exactly one staged batch and 488 persisted items.
         expect(
             db.prepare(`
             SELECT COUNT(*) AS count
@@ -1181,7 +1181,7 @@ describe("Transaction CSV import", () => {
             FROM transaction_import_batch_items
             WHERE batch_id = ?
         `).get(result.batch.id)
-        ).toEqual({ count: 477 });
+        ).toEqual({ count: 488 });
 
         // Staging must not create financial transactions.
         expect(
@@ -1222,15 +1222,15 @@ describe("Transaction CSV import", () => {
         `).get(result.batch.id);
 
         expect(provenanceCounts).toMatchObject({
-            total_items: 477,
-            buy_count: 396,
-            sell_count: 81,
-            with_source_file: 477,
-            with_source_row: 477,
-            with_isin: 477,
-            with_trade_id: 477,
-            with_order_id: 477,
-            without_transaction_id: 477,
+            total_items: 488,
+            buy_count: 404,
+            sell_count: 84,
+            with_source_file: 488,
+            with_source_row: 488,
+            with_isin: 488,
+            with_trade_id: 488,
+            with_order_id: 488,
+            without_transaction_id: 488,
         });
     });
 
