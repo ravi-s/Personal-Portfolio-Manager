@@ -162,4 +162,54 @@ describe("apiRequest", () => {
         expect(error.message).toBe("Not found");
         expect(error.status).toBe(404);
     });
+
+    it("preserves structured import validation errors", async () => {
+        const payload = {
+            error: {
+                code: "IMPORT_VALIDATION_FAILED",
+                message: "The uploaded report contains validation errors.",
+                details: {
+                    errors: [
+                        { rowNumber: 12, message: "Unknown ISIN" },
+                        { rowNumber: 18, message: "Invalid quantity" },
+                    ],
+                },
+            },
+        };
+
+        fetchMock.mockResolvedValue(
+            new Response(JSON.stringify(payload), { status: 400 }),
+        );
+
+        try {
+            await apiRequest("/api/import");
+            throw new Error("Expected request to fail");
+        } catch (error) {
+            expect(error).toBeInstanceOf(ApiError);
+            expect(error).toMatchObject({
+                message: payload.error.message,
+                status: 400,
+                payload,
+            });
+        }
+    });
+
+    it("preserves the original payload for ordinary string errors", async () => {
+        const payload = { error: "Authentication required" };
+
+        fetchMock.mockResolvedValue(
+            new Response(JSON.stringify(payload), { status: 401 }),
+        );
+
+        try {
+            await apiRequest("/api/test");
+            throw new Error("Expected request to fail");
+        } catch (error) {
+            expect(error).toMatchObject({
+                message: "Authentication required",
+                status: 401,
+                payload,
+            });
+        }
+    });
 });

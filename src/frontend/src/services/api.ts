@@ -1,14 +1,18 @@
 
 /** Represents an unsuccessful API response. */
 export class ApiError extends Error {
-    /** HTTP status code returned by the API. */
     public readonly status: number;
+    public readonly payload?: unknown;
 
-    /** Creates an API error with its message and HTTP status code. */
-    constructor(message: string, status: number) {
+    constructor(
+        message: string,
+        status: number,
+        payload?: unknown,
+    ) {
         super(message);
         this.name = "ApiError";
         this.status = status;
+        this.payload = payload;
     }
 }
 
@@ -53,24 +57,26 @@ export async function apiRequest<T>(
     });
 
     if (!response.ok) {
+        const payload: unknown = await response.json().catch(() => undefined);
+
         let message = fallbackErrorMessage;
 
-        try {
-            const errorBody: unknown = await response.json();
+        if (payload && typeof payload === "object" && "error" in payload) {
+            const apiError = (payload as { error: unknown }).error;
 
-            if (
-                typeof errorBody === "object" &&
-                errorBody !== null &&
-                "error" in errorBody &&
-                typeof errorBody.error === "string"
+            if (typeof apiError === "string") {
+                message = apiError;
+            } else if (
+                apiError &&
+                typeof apiError === "object" &&
+                "message" in apiError &&
+                typeof apiError.message === "string"
             ) {
-                message = errorBody.error;
+                message = apiError.message;
             }
-        } catch {
-            // Keep the fallback message for non-JSON error responses.
         }
 
-        throw new ApiError(message, response.status);
+        throw new ApiError(message, response.status, payload);
     }
 
     if (response.status === 204) {
