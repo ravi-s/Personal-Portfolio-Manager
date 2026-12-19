@@ -27,6 +27,7 @@ import { ApiError } from "../services/api";
 
 import {
     applyImportBatch,
+    getImportBatch,
     stageMutualFundCsv,
 } from "../services/transaction-import.service";
 
@@ -43,6 +44,7 @@ vi.mock("../services/transaction-import.service", () => ({
 const getPortfoliosMock = vi.mocked(getPortfolios);
 const stageMutualFundCsvMock = vi.mocked(stageMutualFundCsv);
 const applyImportBatchMock = vi.mocked(applyImportBatch);
+const getImportBatchMock = vi.mocked(getImportBatch);
 
 const portfolios: Portfolio[] = [
     { id: 1, user_id: 7, name: "Zerodha MF" },
@@ -297,6 +299,244 @@ describe("Data Imports", () => {
 
         // Staging must never apply transactions automatically.
         expect(applyImportBatchMock).not.toHaveBeenCalled();
+    });
+
+    it("loads batch details when the user opens a staged batch for review", async () => {
+        let resolveBatch!: (value: Awaited<ReturnType<typeof getImportBatch>>) => void;
+        getImportBatchMock.mockReturnValue(
+            new Promise((resolve) => {
+                resolveBatch = resolve;
+            }),
+        );
+
+        render(<DataImportsPage />);
+        await selectPortfolio();
+        selectCsvFile();
+        fireEvent.click(screen.getByRole("button", { name: /validate & stage/i }));
+
+        const reviewButton = await screen.findByRole("button", {
+            name: /review batch/i,
+        });
+        fireEvent.click(reviewButton);
+
+        expect(getImportBatchMock).toHaveBeenCalledWith(1, 42);
+        expect(await screen.findByRole("status")).toHaveTextContent(/loading batch/i);
+
+        resolveBatch({
+            batch: {
+                id: 42,
+                user_id: 7,
+                portfolio_id: 1,
+                content_hash: "test-hash",
+                provider: "ZERODHA",
+                report_type: "MUTUAL_FUND_TRANSACTIONS",
+                status: "STAGED",
+                created_at: "2026-12-19T10:00:00.000Z",
+                applied_at: null,
+            },
+            items: [],
+        });
+
+        const review = await screen.findByRole("region", { name: /batch review/i });
+        expect(within(review).getByText(/batch 42/i)).toBeInTheDocument();
+    });
+
+    it("displays classification counts for a staged batch", async () => {
+        getImportBatchMock.mockResolvedValue({
+            batch: {
+                id: 42,
+                user_id: 7,
+                portfolio_id: 1,
+                content_hash: "test-hash",
+                provider: "ZERODHA",
+                report_type: "MUTUAL_FUND_TRANSACTIONS",
+                status: "STAGED",
+                created_at: "2026-12-19T10:00:00.000Z",
+                applied_at: null,
+            },
+            items: [
+                { id: 1, batch_id: 42, source_row: 2, transaction_date: "2026-12-01", security_id: 1, security_name: "Fund A", asset_type: "MUTUAL_FUND", type: "BUY", quantity: 10, price: 25, source_file: "mf.csv", source_row_number: 2, isin: "INF000000001", trade_id: "T1", order_id: "O1", transaction_id: null, classification: "NEW", classification_reason: null, duplicate_of_item_id: null },
+                { id: 2, batch_id: 42, source_row: 3, transaction_date: "2026-12-02", security_id: 1, security_name: "Fund A", asset_type: "MUTUAL_FUND", type: "BUY", quantity: 10, price: 25, source_file: "mf.csv", source_row_number: 3, isin: "INF000000001", trade_id: "T2", order_id: "O2", transaction_id: 2, classification: "DUPLICATE_APPLIED", classification_reason: "Already imported", duplicate_of_item_id: null },
+                { id: 3, batch_id: 42, source_row: 4, transaction_date: "2026-12-03", security_id: 1, security_name: "Fund A", asset_type: "MUTUAL_FUND", type: "BUY", quantity: 10, price: 25, source_file: "mf.csv", source_row_number: 4, isin: "INF000000001", trade_id: "T3", order_id: "O3", transaction_id: null, classification: "DUPLICATE_STAGED", classification_reason: "Repeated in batch", duplicate_of_item_id: 1 },
+                { id: 4, batch_id: 42, source_row: 5, transaction_date: "2026-12-04", security_id: 1, security_name: "Fund A", asset_type: "MUTUAL_FUND", type: "BUY", quantity: 10, price: 25, source_file: "mf.csv", source_row_number: 5, isin: "INF000000001", trade_id: "T4", order_id: "O4", transaction_id: null, classification: "IDENTITY_CONFLICT", classification_reason: "ISIN mismatch", duplicate_of_item_id: null },
+                { id: 5, batch_id: 42, source_row: 6, transaction_date: "2026-12-05", security_id: 1, security_name: "Fund A", asset_type: "MUTUAL_FUND", type: "BUY", quantity: 10, price: 25, source_file: "mf.csv", source_row_number: 6, isin: "INF000000001", trade_id: "T5", order_id: "O5", transaction_id: null, classification: "REVIEW_REQUIRED", classification_reason: "Needs review", duplicate_of_item_id: null },
+            ],
+        });
+
+        render(<DataImportsPage />);
+        await selectPortfolio();
+        selectCsvFile();
+        fireEvent.click(screen.getByRole("button", { name: /validate & stage/i }));
+        fireEvent.click(await screen.findByRole("button", { name: /review batch/i }));
+
+        const review = await screen.findByRole("region", { name: /batch review/i });
+        for (const label of [
+            "New",
+            "Duplicate applied",
+            "Duplicate staged",
+            "Identity conflict",
+            "Review required",
+        ]) {
+            const countLabel = within(review).getByText(label, { selector: "p" });
+            expect(countLabel.nextElementSibling).toHaveTextContent(/^1$/);
+        }
+    });
+
+    it("displays transaction and security details for batch rows", async () => {
+        getImportBatchMock.mockResolvedValue({
+            batch: {
+                id: 42,
+                user_id: 7,
+                portfolio_id: 1,
+                content_hash: "test-hash",
+                provider: "ZERODHA",
+                report_type: "MUTUAL_FUND_TRANSACTIONS",
+                status: "STAGED",
+                created_at: "2026-12-19T10:00:00.000Z",
+                applied_at: null,
+            },
+            items: [
+                {
+                    id: 11,
+                    batch_id: 42,
+                    source_row: 8,
+                    transaction_date: "2026-12-03",
+                    security_id: 101,
+                    security_name: "Example Equity Fund",
+                    asset_type: "MUTUAL_FUND",
+                    type: "BUY",
+                    quantity: 12.5,
+                    price: 160.25,
+                    source_file: "MF_Dec_2026_transactions.csv",
+                    source_row_number: 8,
+                    isin: "INF000000001",
+                    trade_id: "TRADE-008",
+                    order_id: "ORDER-008",
+                    transaction_id: null,
+                    classification: "NEW",
+                    classification_reason: null,
+                    duplicate_of_item_id: null,
+                },
+            ],
+        });
+
+        render(<DataImportsPage />);
+        await selectPortfolio();
+        selectCsvFile();
+        fireEvent.click(screen.getByRole("button", { name: /validate & stage/i }));
+        fireEvent.click(await screen.findByRole("button", { name: /review batch/i }));
+
+        const table = await screen.findByRole("table", { name: /batch transactions/i });
+        expect(within(table).getByText("2026-12-03")).toBeInTheDocument();
+        expect(within(table).getByText("Example Equity Fund")).toBeInTheDocument();
+        expect(within(table).getByText("MUTUAL_FUND")).toBeInTheDocument();
+        expect(within(table).getByText("INF000000001")).toBeInTheDocument();
+        expect(within(table).getByText("BUY")).toBeInTheDocument();
+        expect(within(table).getByText("12.5")).toBeInTheDocument();
+        expect(within(table).getByText("160.25")).toBeInTheDocument();
+    });
+
+    it("displays source-row traceability and classification reasons", async () => {
+        getImportBatchMock.mockResolvedValue({
+            batch: {
+                id: 42,
+                user_id: 7,
+                portfolio_id: 1,
+                content_hash: "test-hash",
+                provider: "ZERODHA",
+                report_type: "MUTUAL_FUND_TRANSACTIONS",
+                status: "STAGED",
+                created_at: "2026-12-19T10:00:00.000Z",
+                applied_at: null,
+            },
+            items: [
+                {
+                    id: 12,
+                    batch_id: 42,
+                    source_row: 9,
+                    transaction_date: "2026-12-04",
+                    security_id: 101,
+                    security_name: "Example Equity Fund",
+                    asset_type: "MUTUAL_FUND",
+                    type: "BUY",
+                    quantity: 5,
+                    price: 100,
+                    source_file: "MF_Dec_2026_transactions.csv",
+                    source_row_number: 9,
+                    isin: "INF000000001",
+                    trade_id: "TRADE-009",
+                    order_id: "ORDER-009",
+                    transaction_id: 77,
+                    classification: "DUPLICATE_APPLIED",
+                    classification_reason: "Already imported",
+                    duplicate_of_item_id: null,
+                },
+            ],
+        });
+
+        render(<DataImportsPage />);
+        await selectPortfolio();
+        selectCsvFile();
+        fireEvent.click(screen.getByRole("button", { name: /validate & stage/i }));
+        fireEvent.click(await screen.findByRole("button", { name: /review batch/i }));
+
+        const table = await screen.findByRole("table", { name: /batch transactions/i });
+        expect(within(table).getByText("9")).toBeInTheDocument();
+        expect(within(table).getByText("TRADE-009")).toBeInTheDocument();
+        expect(within(table).getByText("ORDER-009")).toBeInTheDocument();
+        expect(within(table).getByText("Already imported")).toBeInTheDocument();
+        expect(within(table).getByText("77")).toBeInTheDocument();
+    });
+
+    it("filters batch rows by classification", async () => {
+        const baseItem = {
+            batch_id: 42,
+            transaction_date: "2026-12-03",
+            security_id: 101,
+            security_name: "Example Equity Fund",
+            asset_type: "MUTUAL_FUND" as const,
+            type: "BUY" as const,
+            quantity: 1,
+            price: 100,
+            source_file: "MF_Dec_2026_transactions.csv",
+            source_row_number: 8,
+            isin: "INF000000001",
+            trade_id: null,
+            order_id: null,
+            transaction_id: null,
+            classification_reason: null,
+            duplicate_of_item_id: null,
+        };
+        getImportBatchMock.mockResolvedValue({
+            batch: {
+                id: 42,
+                user_id: 7,
+                portfolio_id: 1,
+                content_hash: "test-hash",
+                provider: "ZERODHA",
+                report_type: "MUTUAL_FUND_TRANSACTIONS",
+                status: "STAGED",
+                created_at: "2026-12-19T10:00:00.000Z",
+                applied_at: null,
+            },
+            items: [
+                { ...baseItem, id: 21, source_row: 8, security_name: "New Fund", classification: "NEW" },
+                { ...baseItem, id: 22, source_row: 9, security_name: "Duplicate Fund", classification: "DUPLICATE_APPLIED" },
+            ],
+        });
+
+        render(<DataImportsPage />);
+        await selectPortfolio();
+        selectCsvFile();
+        fireEvent.click(screen.getByRole("button", { name: /validate & stage/i }));
+        fireEvent.click(await screen.findByRole("button", { name: /review batch/i }));
+
+        const filter = await screen.findByRole("combobox", { name: /filter by classification/i });
+        fireEvent.change(filter, { target: { value: "NEW" } });
+
+        const table = screen.getByRole("table", { name: /batch transactions/i });
+        expect(within(table).getByText("New Fund")).toBeInTheDocument();
+        expect(within(table).queryByText("Duplicate Fund")).not.toBeInTheDocument();
     });
 
     it("displays structured validation errors with original CSV row numbers", async () => {

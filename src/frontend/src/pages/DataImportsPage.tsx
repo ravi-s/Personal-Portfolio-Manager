@@ -3,8 +3,11 @@ import { useEffect, useState } from "react";
 import { ApiError } from "../services/api";
 import { getPortfolios, type Portfolio } from "../services/portfolio.service";
 import {
+	getImportBatch,
 	stageMutualFundCsv,
+	type ImportBatchDetails,
 	type StageImportResponse,
+	type TransactionImportBatchItem,
 } from "../services/transaction-import.service";
 
 /**
@@ -101,6 +104,10 @@ function DataImportsPage() {
 	const [validationErrors, setValidationErrors] = useState<ValidationIssue[]>(
 		[],
 	);
+	const [batchDetails, setBatchDetails] = useState<ImportBatchDetails | null>(null);
+	const [isLoadingBatch, setIsLoadingBatch] = useState(false);
+	const [batchError, setBatchError] = useState<string | null>(null);
+	const [classificationFilter, setClassificationFilter] = useState("ALL");
 
 	useEffect(() => {
 		let active = true;
@@ -142,6 +149,10 @@ function DataImportsPage() {
 		setStageResult(null);
 		setStageError(null);
 		setValidationErrors([]);
+		setBatchDetails(null);
+		setBatchError(null);
+		setClassificationFilter("ALL");
+		setIsLoadingBatch(false);
 	}
 
 	/** Updates the selected portfolio and resets import feedback. */
@@ -154,6 +165,34 @@ function DataImportsPage() {
 	function handleFileChange(file: File | null) {
 		setSelectedFile(file);
 		clearStageFeedback();
+	}
+
+	/** Retrieves the staged batch when the user explicitly opens its review. */
+	async function handleReviewBatch() {
+		if (!selectedPortfolioId || !stageResult || isLoadingBatch) {
+			return;
+		}
+
+		setIsLoadingBatch(true);
+		setBatchError(null);
+		setBatchDetails(null);
+		setClassificationFilter("ALL");
+
+		try {
+			const result = await getImportBatch(
+				Number(selectedPortfolioId),
+				stageResult.batchId,
+			);
+			setBatchDetails(result);
+		} catch (error) {
+			setBatchError(
+				error instanceof Error
+					? error.message
+					: "Unable to retrieve import batch",
+			);
+		} finally {
+			setIsLoadingBatch(false);
+		}
 	}
 
 	/** Validates and stages the selected CSV for the chosen portfolio. */
@@ -196,6 +235,24 @@ function DataImportsPage() {
 
 	const canStage =
 		selectedPortfolioId !== "" && selectedFile !== null && !isStaging;
+	const classificationCounts: Record<
+		TransactionImportBatchItem["classification"],
+		number
+	> = {
+		NEW: 0,
+		DUPLICATE_APPLIED: 0,
+		DUPLICATE_STAGED: 0,
+		IDENTITY_CONFLICT: 0,
+		REVIEW_REQUIRED: 0,
+	};
+
+	for (const item of batchDetails?.items ?? []) {
+		classificationCounts[item.classification] += 1;
+	}
+
+	const filteredBatchItems = (batchDetails?.items ?? []).filter(
+		(item) => classificationFilter === "ALL" || item.classification === classificationFilter,
+	);
 
 	return (
 		<main className="mx-auto w-full max-w-5xl space-y-6 p-4 sm:p-6">
@@ -359,6 +416,120 @@ function DataImportsPage() {
 						or holdings have been modified. Review and explicit application are
 						separate steps.
 					</p>
+
+					<button
+						type="button"
+						disabled={isLoadingBatch}
+						onClick={() => void handleReviewBatch()}
+						className="rounded-md border border-gray-300 px-4 py-2 text-sm font-medium hover:bg-gray-50 disabled:opacity-50"
+					>
+						Review Batch
+					</button>
+				</section>
+			)}
+
+			{isLoadingBatch && (
+				<p role="status" className="text-sm text-gray-600">
+					Loading batch review...
+				</p>
+			)}
+
+			{batchError && (
+				<p role="alert" className="text-sm text-red-700">{batchError}</p>
+			)}
+
+			{batchDetails && (
+				<section
+					role="region"
+					aria-label="Batch review"
+					className="space-y-4 rounded-lg border border-gray-200 p-5"
+				>
+					<div>
+						<h3 className="text-lg font-semibold">Batch review</h3>
+						<p className="text-sm text-gray-600">
+							Batch {batchDetails.batch.id} · {batchDetails.batch.status}
+						</p>
+					</div>
+
+					<div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+						{([
+							["NEW", "New"],
+							["DUPLICATE_APPLIED", "Duplicate applied"],
+							["DUPLICATE_STAGED", "Duplicate staged"],
+							["IDENTITY_CONFLICT", "Identity conflict"],
+							["REVIEW_REQUIRED", "Review required"],
+						] as const).map(([classification, label]) => (
+							<div key={classification} className="rounded-md bg-gray-50 p-3">
+								<p className="text-sm text-gray-600">{label}</p>
+								<strong className="text-xl">
+									{classificationCounts[classification]}
+								</strong>
+							</div>
+						))}
+					</div>
+					<p className="text-sm text-gray-600">
+						Classifications are read-only. Reviewing this batch does not apply
+						transactions or change portfolio holdings.
+					</p>
+
+					<div className="space-y-3">
+						<div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+							<h4 className="font-semibold">Batch transactions</h4>
+							<div className="flex items-center gap-2">
+								<label htmlFor="classification-filter" className="text-sm font-medium">
+									Filter by classification
+								</label>
+								<select
+									id="classification-filter"
+									value={classificationFilter}
+									onChange={(event) => setClassificationFilter(event.target.value)}
+									className="rounded-md border border-gray-300 bg-white p-2 text-sm"
+								>
+									<option value="ALL">All classifications</option>
+									<option value="NEW">New</option>
+									<option value="DUPLICATE_APPLIED">Duplicate applied</option>
+									<option value="DUPLICATE_STAGED">Duplicate staged</option>
+									<option value="IDENTITY_CONFLICT">Identity conflict</option>
+									<option value="REVIEW_REQUIRED">Review required</option>
+								</select>
+							</div>
+						</div>
+
+						<div className="overflow-x-auto rounded-md border border-gray-200">
+							<table aria-label="Batch transactions" className="min-w-full divide-y divide-gray-200 text-left text-sm">
+								<thead className="bg-gray-50">
+									<tr>
+										{["Source row", "Date", "Security", "Asset type", "ISIN", "Type", "Quantity", "Price", "Trade ID", "Order ID", "Classification", "Reason", "Duplicate transaction"].map((heading) => (
+											<th key={heading} scope="col" className="whitespace-nowrap px-3 py-2 font-semibold">{heading}</th>
+										))}
+									</tr>
+								</thead>
+								<tbody className="divide-y divide-gray-100">
+									{filteredBatchItems.map((item) => (
+										<tr key={item.id}>
+											<td className="whitespace-nowrap px-3 py-2">{item.source_row_number ?? item.source_row}</td>
+											<td className="whitespace-nowrap px-3 py-2">{item.transaction_date}</td>
+											<td className="px-3 py-2">{item.security_name || `Security #${item.security_id}`}</td>
+											<td className="whitespace-nowrap px-3 py-2">{item.asset_type}</td>
+											<td className="whitespace-nowrap px-3 py-2">{item.isin ?? "—"}</td>
+											<td className="whitespace-nowrap px-3 py-2">{item.type}</td>
+											<td className="whitespace-nowrap px-3 py-2">{item.quantity}</td>
+											<td className="whitespace-nowrap px-3 py-2">{item.price}</td>
+											<td className="whitespace-nowrap px-3 py-2">{item.trade_id ?? "—"}</td>
+											<td className="whitespace-nowrap px-3 py-2">{item.order_id ?? "—"}</td>
+											<td className="whitespace-nowrap px-3 py-2">{item.classification}</td>
+											<td className="px-3 py-2">{item.classification_reason ?? "—"}</td>
+											<td className="whitespace-nowrap px-3 py-2">{item.transaction_id ?? item.duplicate_of_item_id ?? "—"}</td>
+										</tr>
+									))}
+									{filteredBatchItems.length === 0 && (
+										<tr><td colSpan={13} className="px-3 py-6 text-center text-gray-600">No batch rows match this classification.</td></tr>
+									)}
+								</tbody>
+							</table>
+						</div>
+						<p className="text-xs text-gray-500">Showing {filteredBatchItems.length} of {batchDetails.items.length} rows.</p>
+					</div>
 				</section>
 			)}
 		</main>
