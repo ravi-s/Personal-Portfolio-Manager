@@ -87,6 +87,8 @@ describe("transaction import service", () => {
                     source_row: 2,
                     transaction_date: "2026-12-01",
                     security_id: 18,
+                    security_name: "Example Mutual Fund",
+                    asset_type: "MUTUAL_FUND",
                     type: "BUY",
                     quantity: 10,
                     price: 25.5,

@@ -27,6 +27,8 @@ export interface TransactionImportBatchItem {
     source_row: number;
     transaction_date: string;
     security_id: number;
+    security_name: string;
+    asset_type: "EQUITY" | "ETF" | "MUTUAL_FUND";
     type: "BUY" | "SELL";
     quantity: number;
     price: number;
