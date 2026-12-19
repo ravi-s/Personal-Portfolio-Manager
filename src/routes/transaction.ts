@@ -695,6 +695,15 @@ export async function transactionRoutes(
                 }
 
                 if (
+                    message ===
+                    "Import batch contains identity conflicts or rows requiring review"
+                ) {
+                    return reply.code(409).send({
+                        error: message,
+                    });
+                }
+
+                if (
                     message === "Insufficient holding"
                 ) {
                     return reply.code(409).send({

@@ -1379,6 +1379,9 @@ describe("Transaction routes", () => {
         expect(body.items[0]).toMatchObject({
             transaction_date: "2026-10-01",
             security_id: securityId,
+            security_name: "Route Security",
+            asset_type: "EQUITY",
+            isin: "INE000A01011",
             type: "BUY",
             quantity: 10,
             price: 2500,
@@ -1396,6 +1399,99 @@ describe("Transaction routes", () => {
         expect(
             db.prepare("SELECT COUNT(*) AS count FROM transactions").get()
         ).toEqual({ count: 0 });
+    });
+
+    it("rejects applying a batch containing rows that require review with HTTP 409", async () => {
+        const csv = createZerodhaCsv([
+            {
+                date: "2026-10-01",
+                type: "BUY",
+                quantity: 10,
+                price: 2500,
+                sourceRowNumber: 14,
+            },
+        ]).replace("trade-1,order-1", ",order-1");
+
+        const stageResponse = await injectAuthenticated({
+            method: "POST",
+            url: `/api/portfolios/${portfolioId}/transactions/import/stage`,
+            payload: { csv },
+        });
+
+        expect(stageResponse.statusCode).toBe(201);
+        const { batchId } = stageResponse.json() as { batchId: number };
+
+        const reviewResponse = await injectAuthenticated({
+            method: "GET",
+            url: `/api/portfolios/${portfolioId}/transactions/import/batches/${batchId}`,
+        });
+        expect(reviewResponse.statusCode).toBe(200);
+        expect(reviewResponse.json().items[0].classification).toBe("REVIEW_REQUIRED");
+
+        const applyResponse = await injectAuthenticated({
+            method: "POST",
+            url: `/api/portfolios/${portfolioId}/transactions/import/batches/${batchId}/apply`,
+        });
+
+        expect(applyResponse.statusCode).toBe(409);
+        expect(applyResponse.json()).toMatchObject({
+            error: "Import batch contains identity conflicts or rows requiring review",
+        });
+        expect(db.prepare("SELECT COUNT(*) AS count FROM transactions").get()).toEqual({ count: 0 });
+    });
+
+    it("rejects applying a batch containing an identity conflict with HTTP 409", async () => {
+        const originalCsv = createZerodhaCsv([
+            {
+                date: "2026-10-01",
+                type: "BUY",
+                quantity: 10,
+                price: 2500,
+                sourceRowNumber: 14,
+            },
+        ]);
+        const conflictingCsv = createZerodhaCsv([
+            {
+                date: "2026-10-01",
+                type: "BUY",
+                quantity: 12,
+                price: 2500,
+                sourceRowNumber: 14,
+            },
+        ]);
+
+        const originalStage = await injectAuthenticated({
+            method: "POST",
+            url: `/api/portfolios/${portfolioId}/transactions/import/stage`,
+            payload: { csv: originalCsv },
+        });
+        expect(originalStage.statusCode).toBe(201);
+
+        const conflictStage = await injectAuthenticated({
+            method: "POST",
+            url: `/api/portfolios/${portfolioId}/transactions/import/stage`,
+            payload: { csv: conflictingCsv },
+        });
+        expect(conflictStage.statusCode).toBe(201);
+        const { batchId } = conflictStage.json() as { batchId: number };
+
+        const reviewResponse = await injectAuthenticated({
+            method: "GET",
+            url: `/api/portfolios/${portfolioId}/transactions/import/batches/${batchId}`,
+        });
+        expect(reviewResponse.statusCode).toBe(200);
+        expect(reviewResponse.json().items[0].classification).toBe("IDENTITY_CONFLICT");
+
+        const applyResponse = await injectAuthenticated({
+            method: "POST",
+            url: `/api/portfolios/${portfolioId}/transactions/import/batches/${batchId}/apply`,
+        });
+
+        expect(applyResponse.statusCode).toBe(409);
+        expect(applyResponse.json()).toMatchObject({
+            error: "Import batch contains identity conflicts or rows requiring review",
+        });
+        expect(db.prepare("SELECT COUNT(*) AS count FROM transactions").get()).toEqual({ count: 0 });
     });
 
     it("does not allow a user to retrieve another user's staged batch", async () => {

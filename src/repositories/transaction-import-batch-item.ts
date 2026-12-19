@@ -7,6 +7,8 @@ export type TransactionImportBatchItem = {
     source_row: number;
     transaction_date: string;
     security_id: number;
+    security_name: string;
+    asset_type: "EQUITY" | "ETF" | "MUTUAL_FUND";
     type: "BUY" | "SELL";
     quantity: number;
     price: number;
@@ -56,26 +58,29 @@ export class TransactionImportBatchItemRepository {
         return this.db
             .prepare(`
                 SELECT
-                    id,
-                    batch_id,
-                    source_row,
-                    transaction_date,
-                    security_id,
-                    type,
-                    quantity,
-                    price,
-                    source_file,
-                    source_row_number,
-                    isin,
-                    trade_id,
-                    order_id,
-                    transaction_id,
-                    classification,
-                    classification_reason,
-                    duplicate_of_item_id
-                FROM transaction_import_batch_items
-                WHERE batch_id = ?
-                ORDER BY source_row
+                    items.id,
+                    items.batch_id,
+                    items.source_row,
+                    items.transaction_date,
+                    items.security_id,
+                    securities.name AS security_name,
+                    securities.asset_type AS asset_type,
+                    items.type,
+                    items.quantity,
+                    items.price,
+                    items.source_file,
+                    items.source_row_number,
+                    items.isin,
+                    items.trade_id,
+                    items.order_id,
+                    items.transaction_id,
+                    items.classification,
+                    items.classification_reason,
+                    items.duplicate_of_item_id
+                FROM transaction_import_batch_items AS items
+                JOIN securities ON securities.id = items.security_id
+                WHERE items.batch_id = ?
+                ORDER BY items.source_row
             `)
             .all(batchId) as TransactionImportBatchItem[];
     }
