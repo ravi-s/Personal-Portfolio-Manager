@@ -10,6 +10,8 @@ import {
 	type TransactionImportBatchItem,
 } from "../services/transaction-import.service";
 
+const BATCH_REVIEW_PAGE_SIZE = 50;
+
 /**
  * A single CSV validation failure reported by the transaction-import API.
  */
@@ -108,6 +110,7 @@ function DataImportsPage() {
 	const [isLoadingBatch, setIsLoadingBatch] = useState(false);
 	const [batchError, setBatchError] = useState<string | null>(null);
 	const [classificationFilter, setClassificationFilter] = useState("ALL");
+	const [currentPage, setCurrentPage] = useState(1);
 
 	useEffect(() => {
 		let active = true;
@@ -152,6 +155,7 @@ function DataImportsPage() {
 		setBatchDetails(null);
 		setBatchError(null);
 		setClassificationFilter("ALL");
+		setCurrentPage(1);
 		setIsLoadingBatch(false);
 	}
 
@@ -177,6 +181,7 @@ function DataImportsPage() {
 		setBatchError(null);
 		setBatchDetails(null);
 		setClassificationFilter("ALL");
+		setCurrentPage(1);
 
 		try {
 			const result = await getImportBatch(
@@ -252,6 +257,21 @@ function DataImportsPage() {
 
 	const filteredBatchItems = (batchDetails?.items ?? []).filter(
 		(item) => classificationFilter === "ALL" || item.classification === classificationFilter,
+	);
+	const totalPages = Math.max(
+		1,
+		Math.ceil(filteredBatchItems.length / BATCH_REVIEW_PAGE_SIZE),
+	);
+	const safeCurrentPage = Math.min(currentPage, totalPages);
+	const pageStartIndex = (safeCurrentPage - 1) * BATCH_REVIEW_PAGE_SIZE;
+	const paginatedBatchItems = filteredBatchItems.slice(
+		pageStartIndex,
+		pageStartIndex + BATCH_REVIEW_PAGE_SIZE,
+	);
+	const visibleStart = filteredBatchItems.length === 0 ? 0 : pageStartIndex + 1;
+	const visibleEnd = Math.min(
+		pageStartIndex + BATCH_REVIEW_PAGE_SIZE,
+		filteredBatchItems.length,
 	);
 
 	return (
@@ -482,7 +502,10 @@ function DataImportsPage() {
 								<select
 									id="classification-filter"
 									value={classificationFilter}
-									onChange={(event) => setClassificationFilter(event.target.value)}
+									onChange={(event) => {
+										setClassificationFilter(event.target.value);
+										setCurrentPage(1);
+									}}
 									className="rounded-md border border-gray-300 bg-white p-2 text-sm"
 								>
 									<option value="ALL">All classifications</option>
@@ -505,7 +528,7 @@ function DataImportsPage() {
 									</tr>
 								</thead>
 								<tbody className="divide-y divide-gray-100">
-									{filteredBatchItems.map((item) => (
+									{paginatedBatchItems.map((item) => (
 										<tr key={item.id}>
 											<td className="whitespace-nowrap px-3 py-2">{item.source_row_number ?? item.source_row}</td>
 											<td className="whitespace-nowrap px-3 py-2">{item.transaction_date}</td>
@@ -528,7 +551,35 @@ function DataImportsPage() {
 								</tbody>
 							</table>
 						</div>
-						<p className="text-xs text-gray-500">Showing {filteredBatchItems.length} of {batchDetails.items.length} rows.</p>
+						<div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+							<p className="text-xs text-gray-500" aria-live="polite">
+								Showing {visibleStart}–{visibleEnd} of {filteredBatchItems.length}
+								{classificationFilter === "ALL" ? " rows" : " matching rows"}
+							</p>
+							<div className="flex items-center gap-2">
+								<button
+									type="button"
+									aria-label="Previous page"
+									disabled={safeCurrentPage <= 1}
+									onClick={() => setCurrentPage((page) => Math.max(1, page - 1))}
+									className="rounded-md border border-gray-300 px-3 py-1.5 text-sm disabled:cursor-not-allowed disabled:opacity-50"
+								>
+									Previous
+								</button>
+								<span className="text-xs text-gray-600" aria-live="polite">
+									Page {safeCurrentPage} of {totalPages}
+								</span>
+								<button
+									type="button"
+									aria-label="Next page"
+									disabled={safeCurrentPage >= totalPages}
+									onClick={() => setCurrentPage((page) => Math.min(totalPages, page + 1))}
+									className="rounded-md border border-gray-300 px-3 py-1.5 text-sm disabled:cursor-not-allowed disabled:opacity-50"
+								>
+									Next
+								</button>
+							</div>
+						</div>
 					</div>
 				</section>
 			)}

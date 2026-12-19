@@ -539,6 +539,117 @@ describe("Data Imports", () => {
         expect(within(table).queryByText("Duplicate Fund")).not.toBeInTheDocument();
     });
 
+
+    it("shows only the first 50 rows and reports the visible range", async () => {
+        const baseItem = {
+            batch_id: 42, transaction_date: "2026-12-03", security_id: 101,
+            security_name: "Pagination Fund", asset_type: "MUTUAL_FUND" as const,
+            type: "BUY" as const, quantity: 1, price: 100,
+            source_file: "MF_Dec_2026_transactions.csv", source_row_number: 1,
+            isin: "INF000000001", trade_id: null, order_id: null,
+            transaction_id: null, classification: "NEW" as const,
+            classification_reason: null, duplicate_of_item_id: null,
+        };
+        getImportBatchMock.mockResolvedValue({
+            batch: { id: 42, user_id: 7, portfolio_id: 1, content_hash: "test-hash",
+                provider: "ZERODHA", report_type: "MUTUAL_FUND_TRANSACTIONS",
+                status: "STAGED", created_at: "2026-12-19T10:00:00.000Z", applied_at: null },
+            items: Array.from({ length: 55 }, (_, index) => ({
+                ...baseItem, id: index + 1, source_row: index + 2,
+                source_row_number: index + 2, trade_id: `TRADE-${index + 1}`,
+            })),
+        });
+        render(<DataImportsPage />);
+        await selectPortfolio(); selectCsvFile();
+        fireEvent.click(screen.getByRole("button", { name: /validate & stage/i }));
+        fireEvent.click(await screen.findByRole("button", { name: /review batch/i }));
+        const table = await screen.findByRole("table", { name: /batch transactions/i });
+        expect(within(table).getByText("TRADE-1")).toBeInTheDocument();
+        expect(within(table).getByText("TRADE-50")).toBeInTheDocument();
+        expect(within(table).queryByText("TRADE-51")).not.toBeInTheDocument();
+        expect(screen.getByText(/showing 1–50 of 55 rows/i)).toBeInTheDocument();
+    });
+
+    it("navigates between pages and disables pagination at the boundaries", async () => {
+        const baseItem = {
+            batch_id: 42, transaction_date: "2026-12-03", security_id: 101,
+            security_name: "Pagination Fund", asset_type: "MUTUAL_FUND" as const,
+            type: "BUY" as const, quantity: 1, price: 100,
+            source_file: "MF_Dec_2026_transactions.csv", source_row: 2,
+            source_row_number: 2, isin: "INF000000001", trade_id: null,
+            order_id: null, transaction_id: null, classification: "NEW" as const,
+            classification_reason: null, duplicate_of_item_id: null,
+        };
+        getImportBatchMock.mockResolvedValue({
+            batch: { id: 42, user_id: 7, portfolio_id: 1, content_hash: "test-hash",
+                provider: "ZERODHA", report_type: "MUTUAL_FUND_TRANSACTIONS",
+                status: "STAGED", created_at: "2026-12-19T10:00:00.000Z", applied_at: null },
+            items: Array.from({ length: 55 }, (_, index) => ({
+                ...baseItem, id: index + 1, source_row: index + 2,
+                source_row_number: index + 2, trade_id: `TRADE-${index + 1}`,
+            })),
+        });
+        render(<DataImportsPage />);
+        await selectPortfolio(); selectCsvFile();
+        fireEvent.click(screen.getByRole("button", { name: /validate & stage/i }));
+        fireEvent.click(await screen.findByRole("button", { name: /review batch/i }));
+        const table = await screen.findByRole("table", { name: /batch transactions/i });
+        const previous = screen.getByRole("button", { name: /previous/i });
+        const next = screen.getByRole("button", { name: /next/i });
+        expect(previous).toBeDisabled();
+        fireEvent.click(next);
+        expect(within(table).getByText("TRADE-51")).toBeInTheDocument();
+        expect(within(table).getByText("TRADE-55")).toBeInTheDocument();
+        expect(within(table).queryByText("TRADE-50")).not.toBeInTheDocument();
+        expect(screen.getByText(/showing 51–55 of 55 rows/i)).toBeInTheDocument();
+        expect(next).toBeDisabled();
+        fireEvent.click(previous);
+        expect(within(table).getByText("TRADE-1")).toBeInTheDocument();
+        expect(within(table).queryByText("TRADE-51")).not.toBeInTheDocument();
+    });
+
+    it("resets to the first page when the classification filter changes", async () => {
+        const baseItem = {
+            batch_id: 42, transaction_date: "2026-12-03", security_id: 101,
+            security_name: "Pagination Fund", asset_type: "MUTUAL_FUND" as const,
+            type: "BUY" as const, quantity: 1, price: 100,
+            source_file: "MF_Dec_2026_transactions.csv", source_row: 2,
+            source_row_number: 2, isin: "INF000000001", trade_id: null,
+            order_id: null, transaction_id: null, classification_reason: null,
+            duplicate_of_item_id: null,
+        };
+        getImportBatchMock.mockResolvedValue({
+            batch: { id: 42, user_id: 7, portfolio_id: 1, content_hash: "test-hash",
+                provider: "ZERODHA", report_type: "MUTUAL_FUND_TRANSACTIONS",
+                status: "STAGED", created_at: "2026-12-19T10:00:00.000Z", applied_at: null },
+            items: [
+                ...Array.from({ length: 55 }, (_, index) => ({
+                    ...baseItem, id: index + 1, source_row: index + 2,
+                    source_row_number: index + 2, trade_id: `NEW-${index + 1}`,
+                    classification: "NEW" as const,
+                })),
+                { ...baseItem, id: 56, source_row: 57, source_row_number: 57,
+                    trade_id: "CONFLICT-1", classification: "IDENTITY_CONFLICT" as const },
+            ],
+        });
+        render(<DataImportsPage />);
+        await selectPortfolio(); selectCsvFile();
+        fireEvent.click(screen.getByRole("button", { name: /validate & stage/i }));
+        fireEvent.click(await screen.findByRole("button", { name: /review batch/i }));
+        fireEvent.click(await screen.findByRole("button", { name: /next/i }));
+        expect(screen.getByText(/showing 51–56 of 56 rows/i)).toBeInTheDocument();
+        const filter = screen.getByRole("combobox", { name: /filter by classification/i });
+        fireEvent.change(filter, { target: { value: "NEW" } });
+        const table = screen.getByRole("table", { name: /batch transactions/i });
+        expect(within(table).getByText("NEW-1")).toBeInTheDocument();
+        expect(within(table).queryByText("NEW-51")).not.toBeInTheDocument();
+        expect(screen.getByText(/showing 1–50 of 55 matching rows/i)).toBeInTheDocument();
+        fireEvent.change(filter, { target: { value: "IDENTITY_CONFLICT" } });
+        expect(within(table).getByText("CONFLICT-1")).toBeInTheDocument();
+        expect(within(table).queryByText("NEW-51")).not.toBeInTheDocument();
+        expect(screen.getByText(/showing 1–1 of 1 matching rows/i)).toBeInTheDocument();
+    });
+
     it("displays structured validation errors with original CSV row numbers", async () => {
         const payload = {
             error: {
