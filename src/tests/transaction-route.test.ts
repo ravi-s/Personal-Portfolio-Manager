@@ -1292,6 +1292,37 @@ describe("Transaction routes", () => {
         importSpy.mockRestore();
     });
 
+    it.each([
+        new Error("Unexpected database failure"),
+        "Unexpected non-Error failure",
+    ])("logs unexpected staging failures and returns a generic 500", async (error) => {
+        const logError = vi.fn();
+        app.addHook("onRequest", async (request) => {
+            vi.spyOn(request.log, "error").mockImplementation(logError);
+        });
+        vi.spyOn(importService, "stageCsv").mockImplementation(() => {
+            throw error;
+        });
+
+        try {
+            const response = await injectAuthenticated({
+                method: "POST",
+                url: `/api/portfolios/${portfolioId}/transactions/import/stage`,
+                payload: { csv: "test CSV" },
+            });
+
+            expect(response.statusCode).toBe(500);
+            expect(response.json()).toEqual({ error: "Internal server error" });
+            expect(logError).toHaveBeenCalledWith(
+                { err: error },
+                "CSV transaction staging failed"
+            );
+            expectNoImportState();
+        } finally {
+            vi.restoreAllMocks();
+        }
+    });
+
     it("stages valid CSV through the API without creating transactions", async () => {
         const csv = createZerodhaCsv([
             {
@@ -1324,6 +1355,70 @@ describe("Transaction routes", () => {
         expect(
             db.prepare("SELECT COUNT(*) AS count FROM holdings").get()
         ).toEqual({ count: 0 });
+    });
+
+    it("returns 409 when the same CSV is staged twice without changing persisted state", async () => {
+        const csv = createZerodhaCsv([
+            {
+                date: "2026-10-01",
+                type: "BUY",
+                quantity: 10,
+                price: 2500,
+                sourceRowNumber: 14,
+            },
+        ]);
+
+        const firstResponse = await injectAuthenticated({
+            method: "POST",
+            url: `/api/portfolios/${portfolioId}/transactions/import/stage`,
+            payload: { csv },
+        });
+
+        expect(firstResponse.statusCode).toBe(201);
+        const { batchId } = firstResponse.json() as { batchId: number };
+
+        const batchesBefore = db.prepare(`
+            SELECT id, status, portfolio_id
+            FROM transaction_import_batches
+            WHERE portfolio_id = ?
+            ORDER BY id
+        `).all(portfolioId);
+        const itemsBefore = db.prepare(`
+            SELECT id, batch_id, classification
+            FROM transaction_import_batch_items
+            WHERE batch_id = ?
+            ORDER BY id
+        `).all(batchId);
+
+        const duplicateResponse = await injectAuthenticated({
+            method: "POST",
+            url: `/api/portfolios/${portfolioId}/transactions/import/stage`,
+            payload: { csv },
+        });
+
+        expect(duplicateResponse.statusCode).toBe(409);
+        expect(duplicateResponse.json()).toMatchObject({
+            error: "CSV file has already been imported or staged",
+        });
+
+        expect(db.prepare(`
+            SELECT id, status, portfolio_id
+            FROM transaction_import_batches
+            WHERE portfolio_id = ?
+            ORDER BY id
+        `).all(portfolioId)).toEqual(batchesBefore);
+        expect(db.prepare(`
+            SELECT id, batch_id, classification
+            FROM transaction_import_batch_items
+            WHERE batch_id = ?
+            ORDER BY id
+        `).all(batchId)).toEqual(itemsBefore);
+        expect(db.prepare("SELECT COUNT(*) AS count FROM transactions").get())
+            .toEqual({ count: 0 });
+        expect(db.prepare("SELECT COUNT(*) AS count FROM holdings").get())
+            .toEqual({ count: 0 });
+        expect(db.prepare("SELECT COUNT(*) AS count FROM transaction_imports").get())
+            .toEqual({ count: 0 });
     });
 
     it("retrieves staged batch details and items through the API", async () => {
@@ -2036,5 +2131,87 @@ describe("Transaction routes", () => {
         expectNoImportState();
     });
 
+
+
+    it("lists all import batches for the authenticated portfolio in newest-first order", async () => {
+        const first = importService.stageCsv(userId, portfolioId, createZerodhaCsv([
+            { date: "2026-10-01", type: "BUY", quantity: 10, price: 100, sourceRowNumber: 2 },
+        ])).batch;
+        const second = importService.stageCsv(userId, portfolioId, createZerodhaCsv([
+            { date: "2026-10-02", type: "BUY", quantity: 11, price: 100, sourceRowNumber: 2 },
+        ])).batch;
+        const third = importService.stageCsv(userId, portfolioId, createZerodhaCsv([
+            { date: "2026-10-03", type: "BUY", quantity: 12, price: 100, sourceRowNumber: 2 },
+        ])).batch;
+
+        db.prepare("UPDATE transaction_import_batches SET status = 'APPLIED' WHERE id = ?").run(second.id);
+        db.prepare("UPDATE transaction_import_batches SET status = 'REJECTED' WHERE id = ?").run(third.id);
+
+        const response = await injectAuthenticated({
+            method: "GET",
+            url: `/api/portfolios/${portfolioId}/transactions/import/batches`,
+        });
+
+        expect(response.statusCode).toBe(200);
+        expect(response.json().batches).toHaveLength(3);
+        expect(response.json().batches.map((batch: { id: number }) => batch.id)).toEqual([
+            third.id, second.id, first.id,
+        ]);
+        expect(response.json().batches.map((batch: { status: string }) => batch.status)).toEqual([
+            "REJECTED", "APPLIED", "STAGED",
+        ]);
+        expect(
+            db.prepare("SELECT COUNT(*) AS count FROM transactions").get()
+        ).toEqual({ count: 0 });
+        expect(
+            db.prepare("SELECT COUNT(*) AS count FROM holdings").get()
+        ).toEqual({ count: 0 });
+    });
+
+    it("does not list batches belonging to another user's portfolio", async () => {
+        const otherUserId = Number(db.prepare(`
+            INSERT INTO users (name, email) VALUES (?, ?)
+        `).run("Other Route User", "other-route@example.com").lastInsertRowid);
+        const otherPortfolioId = Number(db.prepare(`
+            INSERT INTO portfolios (user_id, name) VALUES (?, ?)
+        `).run(otherUserId, "Other Portfolio").lastInsertRowid);
+
+        importService.stageCsv(userId, portfolioId, createZerodhaCsv([
+            { date: "2026-10-01", type: "BUY", quantity: 10, price: 100, sourceRowNumber: 2 },
+        ]));
+        importService.stageCsv(otherUserId, otherPortfolioId, createZerodhaCsv([
+            { date: "2026-10-02", type: "BUY", quantity: 11, price: 100, sourceRowNumber: 2 },
+        ]));
+
+        const response = await injectAuthenticated({
+            method: "GET",
+            url: `/api/portfolios/${portfolioId}/transactions/import/batches`,
+        });
+
+        expect(response.statusCode).toBe(200);
+        expect(response.json().batches).toHaveLength(1);
+        expect(response.json().batches[0].user_id).toBe(userId);
+        expect(response.json().batches[0].portfolio_id).toBe(portfolioId);
+    });
+
+    it("requires authentication to list import batches", async () => {
+        const response = await app.inject({
+            method: "GET",
+            url: `/api/portfolios/${portfolioId}/transactions/import/batches`,
+        });
+
+        expect(response.statusCode).toBe(401);
+        expect(response.json()).toEqual({ error: "Authentication required" });
+    });
+
+    it("returns an empty batch list when the portfolio has no imports", async () => {
+        const response = await injectAuthenticated({
+            method: "GET",
+            url: `/api/portfolios/${portfolioId}/transactions/import/batches`,
+        });
+
+        expect(response.statusCode).toBe(200);
+        expect(response.json()).toEqual({ batches: [] });
+    });
 
 });

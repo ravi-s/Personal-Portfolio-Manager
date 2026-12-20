@@ -225,7 +225,7 @@ export class ZerodhaMutualFundTransactionAdapter {
             }
 
             if (
-                !Number.isInteger(sourceRowNumber) ||
+                !Number.isSafeInteger(sourceRowNumber) ||
                 sourceRowNumber <= 0
             ) {
                 addError("Invalid source row number");
@@ -252,7 +252,7 @@ export class ZerodhaMutualFundTransactionAdapter {
                 (transactionType !== "buy" &&
                     transactionType !== "sell") ||
                 !dateResult.success ||
-                !Number.isInteger(sourceRowNumber) ||
+                !Number.isSafeInteger(sourceRowNumber) ||
                 sourceRowNumber <= 0 ||
                 !sourceFile
             ) {

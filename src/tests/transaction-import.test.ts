@@ -4,7 +4,10 @@ import Database from "better-sqlite3";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { runMigrations } from "../db/migration-runner.ts";
-import { TransactionImportService } from "../services/transaction-import-service.ts";
+import {
+    DuplicateImportError,
+    TransactionImportService,
+} from "../services/transaction-import-service.ts";
 import { TransactionService } from "../services/transaction.ts";
 
 import { ZerodhaMutualFundTransactionAdapter } from "../services/zerodha-mutual-fund-transaction-adapter.ts";
@@ -958,7 +961,7 @@ describe("Transaction CSV import", () => {
         `).get(portfolioId, securityId);
 
         expect(() => importService.importCsv(userId, portfolioId, csv)).toThrow(
-            "CSV file has already been imported"
+            DuplicateImportError
         );
 
         const transactionCountAfterDuplicate = db.prepare(`

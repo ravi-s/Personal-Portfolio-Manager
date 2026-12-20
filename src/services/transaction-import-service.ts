@@ -66,6 +66,14 @@ export class CsvImportValidationError extends Error {
     }
 }
 
+/** Identifies an import file that was previously imported or staged. */
+export class DuplicateImportError extends Error {
+    constructor(message: string) {
+        super(message);
+        this.name = "DuplicateImportError";
+    }
+}
+
 /** CSV columns that must be present to create a transaction. */
 const requiredHeaders = [
     "transactionDate",
@@ -239,7 +247,9 @@ export class TransactionImportService {
 
             const contentHash = createHash("sha256").update(csv).digest("hex");
             if (this.importHistoryRepository.exists(userId, portfolioId, contentHash)) {
-                throw new Error("CSV file has already been imported");
+                throw new DuplicateImportError(
+                    "CSV file has already been imported"
+                );
             }
 
             const importedTransactions = transactions.map(transaction =>
@@ -298,7 +308,9 @@ export class TransactionImportService {
                     contentHash
                 )
             ) {
-                throw new Error("CSV file has already been imported or staged");
+                throw new DuplicateImportError(
+                    "CSV file has already been imported or staged"
+                );
             }
 
             /*
@@ -737,6 +749,20 @@ export class TransactionImportService {
 
             return importedTransactions;
         })();
+    }
+
+    /** Retrieves all transaction import batches for a user's portfolio. */
+    getImportBatches(userId: number, portfolioId: number) {
+        const portfolio = this.portfolioRepository.findById(portfolioId);
+
+        if (!portfolio || portfolio.user_id !== userId) {
+            throw new Error("Portfolio not found");
+        }
+
+        return this.transactionImportBatchRepository.findByUserAndPortfolio(
+            userId,
+            portfolioId
+        );
     }
 
     /** Retrieves a transaction import batch by ID. */

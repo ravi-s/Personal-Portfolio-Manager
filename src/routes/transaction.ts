@@ -1,9 +1,60 @@
+/*
+ * Maintenance documentation
+ * =========================
+ *
+ * This module defines the HTTP surface for transaction operations. It is the
+ * validation and authorization boundary between Fastify request handling and
+ * the transaction/import services. Fastify routes registered here should:
+ *
+ * 1. apply route-appropriate Zod or primitive validation to parameters and
+ *    request bodies/query strings;
+ * 2. verify that the requested portfolio belongs to authenticatedUserId;
+ * 3. delegate business rules and persistence to TransactionService or
+ *    TransactionImportService; and
+ * 4. translate known service errors into stable HTTP status codes.
+ *
+ * Authentication:
+ *   authenticationGuard is registered as a preHandler for every route in this
+ *   module. It establishes request.authenticatedUserId. Legacy routes generally
+ *   use ownership checks plus 404 responses to avoid exposing resources owned
+ *   by another user. Import staging routes also perform an explicit null guard
+ *   for clarity and to cover direct route invocation scenarios.
+ *
+ * Route groups:
+ *   - Transaction CRUD/reporting: create, fetch, list, holding snapshots,
+ *     holding changes, and held-security queries.
+ *   - Direct CSV import: /transactions/import parses and imports immediately.
+ *   - Staged CSV import: /transactions/import/stage creates STAGED batch items;
+ *     /import/batches and /import/batches/:batchId inspect progress/results;
+ *     /import/batches/:batchId/apply commits a valid staged batch.
+ *
+ * Error conventions:
+ *   - 400: malformed input or invalid date-range parameters.
+ *   - 404: portfolio, transaction, or batch is missing or not owned by the
+ *     authenticated user.
+ *   - 409: business conflicts such as insufficient holdings, duplicate imports,
+ *     or attempting to apply a batch in an invalid state.
+ *   - 500: unexpected service failures; these should be logged and not expose
+ *     internal exception details to clients.
+ *
+ * Maintenance cautions:
+ *   - Keep Zod schemas and route response shapes synchronized with consumers.
+ *   - Do not log raw CSV/import payloads; they may contain sensitive data.
+ *   - Preserve portfolio ownership checks before every service call that can
+ *     read or mutate portfolio-specific data.
+ *   - Batch operations must verify all three identifiers: user, portfolio, and
+ *     batch ownership/association before application.
+ *   - Parse numeric route parameters and apply range checks where the route's
+ *     database-backed service requirements call for them.
+ */
+
 import { type FastifyInstance } from "fastify";
 import { z } from "zod";
 import type { TransactionService } from "../services/transaction.js";
 import type { SessionService } from "../services/session.js";
 import {
     CsvImportValidationError,
+    DuplicateImportError,
     type TransactionImportService,
 } from "../services/transaction-import-service.js";
 import { authenticationGuard } from "./authentication-guard.js";
@@ -12,6 +63,12 @@ import {
     MutualFundTransactionValidationError,
 } from "../services/zerodha-mutual-fund-transaction-adapter.js";
 
+/**
+ * Validates the common fields and transaction-type-specific fields accepted by
+ * POST /api/transactions. The discriminated union ensures that BUY/SELL require
+ * quantity and price, while SPLIT requires integer numerator/denominator values
+ * and neither trade shape accepts a different shape's fields.
+ */
 const CreateTransactionSchema = z.discriminatedUnion("type", [
     z.object({
         portfolioId: z.number().int().positive(),
@@ -43,6 +100,7 @@ const CreateTransactionSchema = z.discriminatedUnion("type", [
 
 import { DateOnlySchema } from "../schema/date.js";
 
+/** Optional inclusive date bounds used by transaction-list and holding-change routes. */
 const TransactionQuerySchema = z.object({
     from: DateOnlySchema.optional(),
     to: DateOnlySchema.optional(),
@@ -56,6 +114,24 @@ const AsOfQuerySchema = z.object({
     asOf: DateOnlySchema,
 });
 
+/**
+ * Registers all transaction routes on a Fastify instance.
+ *
+ * @param app Fastify instance that owns the routes and application logger.
+ * @param options Authenticated-session and transaction/import dependencies.
+ * @returns This registration function is asynchronous for Fastify plugin
+ *          compatibility; it returns void after registering hooks and routes.
+ *
+ * Registration contract:
+ * - sessionService supplies authenticationGuard and its authenticated user id.
+ * - service contains portfolio ownership and transaction/presence operations.
+ * - importService owns direct and staged CSV import behavior.
+ *
+ * Route handlers intentionally repeat the portfolio ownership check instead of
+ * hiding it in middleware, because transaction routes support several resource
+ * shapes (transaction, portfolio, security, and import batch). New handlers
+ * should add the same check before exposing or mutating any of those resources.
+ */
 export async function transactionRoutes(
     app: FastifyInstance,
     options: {
@@ -471,13 +547,16 @@ export async function transactionRoutes(
                     return reply.code(400).send({ error: error.message });
                 }
 
+                if (error instanceof DuplicateImportError) {
+                    return reply.code(409).send({ error: error.message });
+                }
+
                 const message =
                     error instanceof Error ? error.message : "Import failed";
 
                 if (
                     message.includes("Insufficient holding") ||
-                    message.includes("Holding not found") ||
-                    message.includes("CSV file has already been imported")
+                    message.includes("Holding not found")
                 ) {
                     return reply.code(409).send({ error: message });
                 }
@@ -553,8 +632,53 @@ export async function transactionRoutes(
                     });
                 }
 
-                throw error;
+                if (error instanceof DuplicateImportError) {
+                    return reply.code(409).send({ error: error.message });
+                }
+
+                request.log.error({ err: error }, "CSV transaction staging failed");
+
+                return reply.code(500).send({
+                    error: "Internal server error",
+                });
             }
+        }
+    );
+
+    app.get<{
+        Params: {
+            portfolioId: string;
+        };
+    }>(
+        "/api/portfolios/:portfolioId/transactions/import/batches",
+        async (request, reply) => {
+            const portfolioId = Number(request.params.portfolioId);
+
+            if (!Number.isSafeInteger(portfolioId) || portfolioId <= 0) {
+                return reply.code(400).send({
+                    error: "Invalid portfolio ID",
+                });
+            }
+
+            const userId = request.authenticatedUserId;
+
+            if (userId === null) {
+                return reply.code(401).send({
+                    error: "Authentication required",
+                });
+            }
+
+            const portfolio = service.findPortfolioById(portfolioId);
+
+            if (!portfolio || portfolio.user_id !== userId) {
+                return reply.code(404).send({
+                    error: "Portfolio not found",
+                });
+            }
+
+            const batches = importService.getImportBatches(userId, portfolioId);
+
+            return reply.code(200).send({ batches });
         }
     );
 
