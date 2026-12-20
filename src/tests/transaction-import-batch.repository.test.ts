@@ -106,6 +106,99 @@ describe("TransactionImportBatchRepository", () => {
         expect(repository.findById(999999)).toBeUndefined();
     });
 
+
+    it("lists batches only for the requested user and portfolio", () => {
+        const first = repository.create(
+            userId,
+            portfolioId,
+            "1".repeat(64),
+            provider,
+            reportType
+        );
+
+        const otherPortfolioId = Number(
+            db.prepare(`
+                INSERT INTO portfolios (user_id, name)
+                VALUES (?, ?)
+            `).run(userId, "Other Portfolio").lastInsertRowid
+        );
+        repository.create(
+            userId,
+            otherPortfolioId,
+            "2".repeat(64),
+            provider,
+            reportType
+        );
+
+        const otherUserId = Number(
+            db.prepare(`
+                INSERT INTO users (name, email)
+                VALUES (?, ?)
+            `).run("Other User", "other-batch-user@example.com").lastInsertRowid
+        );
+        const otherUserPortfolioId = Number(
+            db.prepare(`
+                INSERT INTO portfolios (user_id, name)
+                VALUES (?, ?)
+            `).run(otherUserId, "Other User Portfolio").lastInsertRowid
+        );
+        repository.create(
+            otherUserId,
+            otherUserPortfolioId,
+            "3".repeat(64),
+            provider,
+            reportType
+        );
+
+        expect(
+            repository.findByUserAndPortfolio(userId, portfolioId)
+        ).toEqual([first]);
+    });
+
+    it("returns batches newest first and includes every lifecycle status", () => {
+        const older = repository.create(
+            userId,
+            portfolioId,
+            "4".repeat(64),
+            provider,
+            reportType
+        );
+        const newer = repository.create(
+            userId,
+            portfolioId,
+            "5".repeat(64),
+            provider,
+            "MUTUAL_FUND_TRANSACTIONS"
+        );
+        const rejected = repository.create(
+            userId,
+            portfolioId,
+            "6".repeat(64),
+            provider,
+            reportType
+        );
+
+        db.prepare("UPDATE transaction_import_batches SET created_at = ? WHERE id = ?")
+            .run("2026-12-18 09:00:00", older.id);
+        db.prepare("UPDATE transaction_import_batches SET created_at = ? WHERE id = ?")
+            .run("2026-12-19 09:00:00", newer.id);
+        db.prepare("UPDATE transaction_import_batches SET created_at = ? WHERE id = ?")
+            .run("2026-12-17 09:00:00", rejected.id);
+        repository.transitionStatus(newer.id, "APPLIED");
+        repository.transitionStatus(rejected.id, "REJECTED");
+
+        expect(
+            repository.findByUserAndPortfolio(userId, portfolioId).map(batch => batch.id)
+        ).toEqual([newer.id, older.id, rejected.id]);
+        expect(
+            repository.findByUserAndPortfolio(userId, portfolioId).map(batch => batch.status)
+        ).toEqual(["APPLIED", "STAGED", "REJECTED"]);
+    });
+
+    it("returns an empty list when the portfolio has no batches", () => {
+        expect(repository.findByUserAndPortfolio(userId, portfolioId)).toEqual([]);
+    });
+
     it("transitions a staged batch to APPLIED and sets applied_at", () => {
         const batch = repository.create(
             userId,

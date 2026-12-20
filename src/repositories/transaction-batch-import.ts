@@ -60,6 +60,31 @@ export class TransactionImportBatchRepository {
             .get(batchId) as TransactionImportBatch | undefined;
     }
 
+    /** Retrieves all batches for a user's portfolio, newest first. */
+    findByUserAndPortfolio(
+        userId: number,
+        portfolioId: number
+    ): TransactionImportBatch[] {
+        return this.db
+            .prepare(`
+                SELECT
+                    id,
+                    user_id,
+                    portfolio_id,
+                    content_hash,
+                    provider,
+                    report_type,
+                    status,
+                    created_at,
+                    applied_at
+                FROM transaction_import_batches
+                WHERE user_id = ?
+                  AND portfolio_id = ?
+                ORDER BY created_at DESC, id DESC
+            `)
+            .all(userId, portfolioId) as TransactionImportBatch[];
+    }
+
     /** Checks whether this portfolio has a staged batch for the CSV content. */
     exists(
         userId: number,
