@@ -28,6 +28,7 @@ import { ApiError } from "../services/api";
 import {
     applyImportBatch,
     getImportBatch,
+    getImportBatches,
     stageMutualFundCsv,
 } from "../services/transaction-import.service";
 
@@ -38,6 +39,7 @@ vi.mock("../services/portfolio.service", () => ({
 vi.mock("../services/transaction-import.service", () => ({
     stageMutualFundCsv: vi.fn(),
     getImportBatch: vi.fn(),
+    getImportBatches: vi.fn(),
     applyImportBatch: vi.fn(),
 }));
 
@@ -45,10 +47,36 @@ const getPortfoliosMock = vi.mocked(getPortfolios);
 const stageMutualFundCsvMock = vi.mocked(stageMutualFundCsv);
 const applyImportBatchMock = vi.mocked(applyImportBatch);
 const getImportBatchMock = vi.mocked(getImportBatch);
+const getImportBatchesMock = vi.mocked(getImportBatches);
 
 const portfolios: Portfolio[] = [
     { id: 1, user_id: 7, name: "Zerodha MF" },
     { id: 2, user_id: 7, name: "Other Portfolio" },
+];
+
+const persistedBatches = [
+    {
+        id: 41,
+        user_id: 7,
+        portfolio_id: 1,
+        content_hash: "hash-41",
+        provider: "ZERODHA" as const,
+        report_type: "MUTUAL_FUND_TRANSACTIONS" as const,
+        status: "APPLIED" as const,
+        created_at: "2026-12-18 10:00:00",
+        applied_at: "2026-12-18 10:05:00",
+    },
+    {
+        id: 42,
+        user_id: 7,
+        portfolio_id: 1,
+        content_hash: "hash-42",
+        provider: "ZERODHA" as const,
+        report_type: "MUTUAL_FUND_TRANSACTIONS" as const,
+        status: "STAGED" as const,
+        created_at: "2026-12-19 10:00:00",
+        applied_at: null,
+    },
 ];
 
 // Shared CSV fixture and deterministic file text reader used by staging tests.
@@ -103,6 +131,7 @@ describe("Data Imports", () => {
         vi.clearAllMocks();
 
         getPortfoliosMock.mockResolvedValue(portfolios);
+        getImportBatchesMock.mockResolvedValue([]);
 
         stageMutualFundCsvMock.mockResolvedValue({
             batchId: 42,
@@ -166,6 +195,58 @@ describe("Data Imports", () => {
         expect(
             screen.getByLabelText(/csv file/i),
         ).toBeInTheDocument();
+    });
+
+    it("loads and displays persisted import batches when a portfolio is selected", async () => {
+        getImportBatchesMock.mockResolvedValue(persistedBatches);
+
+        render(<DataImportsPage />);
+        await selectPortfolio("1");
+
+        expect(getImportBatchesMock).toHaveBeenCalledWith(1);
+
+        const history = await screen.findByRole("region", {
+            name: /import history/i,
+        });
+        expect(within(history).getByText("Batch 41")).toBeInTheDocument();
+        expect(within(history).getByText("APPLIED")).toBeInTheDocument();
+        expect(within(history).getByText("Batch 42")).toBeInTheDocument();
+        expect(within(history).getByText("STAGED")).toBeInTheDocument();
+    });
+
+    it("opens a persisted batch from import history without requiring a new staging result", async () => {
+        getImportBatchesMock.mockResolvedValue([persistedBatches[1]]);
+        getImportBatchMock.mockResolvedValue({
+            batch: persistedBatches[1],
+            items: [],
+        });
+
+        render(<DataImportsPage />);
+        await selectPortfolio("1");
+
+        fireEvent.click(await screen.findByRole("button", {
+            name: /review batch 42/i,
+        }));
+
+        await waitFor(() => {
+            expect(getImportBatchMock).toHaveBeenCalledWith(1, 42);
+        });
+        expect(await screen.findByRole("region", {
+            name: /batch review/i,
+        })).toHaveTextContent("Batch 42 · STAGED");
+    });
+
+    it("shows an actionable error when persisted import history cannot be loaded", async () => {
+        getImportBatchesMock.mockRejectedValue(
+            new Error("Unable to retrieve import batches"),
+        );
+
+        render(<DataImportsPage />);
+        await selectPortfolio("1");
+
+        expect(await screen.findByRole("alert")).toHaveTextContent(
+            /unable to retrieve import batches/i,
+        );
     });
 
     it("keeps staging disabled until a portfolio and CSV file are selected", async () => {

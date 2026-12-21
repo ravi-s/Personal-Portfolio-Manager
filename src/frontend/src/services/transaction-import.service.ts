@@ -75,6 +75,19 @@ export async function stageMutualFundCsv(
     );
 }
 
+/** Retrieves persisted import batches for the specified portfolio. */
+export async function getImportBatches(
+    portfolioId: number,
+): Promise<TransactionImportBatch[]> {
+    const response = await apiRequest<{ batches: TransactionImportBatch[] }>(
+        `/api/portfolios/${portfolioId}/transactions/import/batches`,
+        { method: "GET" },
+        "Unable to retrieve import batches",
+    );
+
+    return response.batches;
+}
+
 /** Retrieves a staged import batch and all of its transaction items. */
 export async function getImportBatch(
     portfolioId: number,

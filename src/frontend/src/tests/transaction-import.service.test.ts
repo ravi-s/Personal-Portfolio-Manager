@@ -11,6 +11,7 @@ import { ApiError, apiRequest } from "../services/api";
 import {
     applyImportBatch,
     getImportBatch,
+    getImportBatches,
     stageMutualFundCsv,
 } from "../services/transaction-import.service";
 
@@ -64,6 +65,34 @@ describe("transaction import service", () => {
                 }),
             },
             "Unable to stage mutual fund transactions",
+        );
+    });
+
+    it("retrieves persisted import batches for a portfolio", async () => {
+        const response = {
+            batches: [
+                {
+                    id: 42,
+                    user_id: 7,
+                    portfolio_id: 1,
+                    content_hash: "abc123",
+                    provider: "ZERODHA" as const,
+                    report_type: "MUTUAL_FUND_TRANSACTIONS" as const,
+                    status: "STAGED" as const,
+                    created_at: "2026-12-18 10:00:00",
+                    applied_at: null,
+                },
+            ],
+        };
+
+        apiRequestMock.mockResolvedValueOnce(response);
+
+        await expect(getImportBatches(1)).resolves.toEqual(response.batches);
+
+        expect(apiRequestMock).toHaveBeenCalledWith(
+            "/api/portfolios/1/transactions/import/batches",
+            { method: "GET" },
+            "Unable to retrieve import batches",
         );
     });
 

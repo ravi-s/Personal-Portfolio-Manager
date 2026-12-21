@@ -4,6 +4,7 @@ import { ApiError } from "../services/api";
 import { getPortfolios, type Portfolio } from "../services/portfolio.service";
 import {
 	getImportBatch,
+	getImportBatches,
 	stageMutualFundCsv,
 	type ImportBatchDetails,
 	type StageImportResponse,
@@ -109,6 +110,9 @@ function DataImportsPage() {
 	const [batchDetails, setBatchDetails] = useState<ImportBatchDetails | null>(null);
 	const [isLoadingBatch, setIsLoadingBatch] = useState(false);
 	const [batchError, setBatchError] = useState<string | null>(null);
+	const [importBatches, setImportBatches] = useState<Awaited<ReturnType<typeof getImportBatches>>>([]);
+	const [isLoadingHistory, setIsLoadingHistory] = useState(false);
+	const [historyError, setHistoryError] = useState<string | null>(null);
 	const [classificationFilter, setClassificationFilter] = useState("ALL");
 	const [currentPage, setCurrentPage] = useState(1);
 
@@ -147,6 +151,42 @@ function DataImportsPage() {
 		};
 	}, []);
 
+	/** Loads persisted import history whenever the selected portfolio changes. */
+	useEffect(() => {
+		if (!selectedPortfolioId) {
+			setImportBatches([]);
+			setHistoryError(null);
+			setIsLoadingHistory(false);
+			return;
+		}
+
+		let active = true;
+		setIsLoadingHistory(true);
+		setHistoryError(null);
+		setImportBatches([]);
+
+		void getImportBatches(Number(selectedPortfolioId))
+			.then((batches) => {
+				if (active) setImportBatches(batches);
+			})
+			.catch((error: unknown) => {
+				if (active) {
+					setHistoryError(
+						error instanceof Error
+							? error.message
+							: "Unable to retrieve import batches",
+					);
+				}
+			})
+			.finally(() => {
+				if (active) setIsLoadingHistory(false);
+			});
+
+		return () => {
+			active = false;
+		};
+	}, [selectedPortfolioId]);
+
 	/** Clears feedback left by a previous staging attempt. */
 	function clearStageFeedback() {
 		setStageResult(null);
@@ -172,8 +212,8 @@ function DataImportsPage() {
 	}
 
 	/** Retrieves the staged batch when the user explicitly opens its review. */
-	async function handleReviewBatch() {
-		if (!selectedPortfolioId || !stageResult || isLoadingBatch) {
+	async function handleReviewBatch(batchId: number) {
+		if (!selectedPortfolioId || isLoadingBatch) {
 			return;
 		}
 
@@ -186,7 +226,7 @@ function DataImportsPage() {
 		try {
 			const result = await getImportBatch(
 				Number(selectedPortfolioId),
-				stageResult.batchId,
+				batchId,
 			);
 			setBatchDetails(result);
 		} catch (error) {
@@ -212,9 +252,20 @@ function DataImportsPage() {
 		try {
 			const csv = await selectedFile.text();
 
-			const result = await stageMutualFundCsv(Number(selectedPortfolioId), csv);
+			const portfolioId = Number(selectedPortfolioId);
+			const result = await stageMutualFundCsv(portfolioId, csv);
 
 			setStageResult(result);
+			try {
+				setImportBatches(await getImportBatches(portfolioId));
+				setHistoryError(null);
+			} catch (historyLoadError) {
+				setHistoryError(
+					historyLoadError instanceof Error
+						? historyLoadError.message
+						: "Unable to retrieve import batches",
+				);
+			}
 		} catch (error) {
 			setStageError(
 				error instanceof Error
@@ -382,6 +433,46 @@ function DataImportsPage() {
 				)}
 			</section>
 
+			{selectedPortfolioId && (
+				<section
+					role="region"
+					aria-label="Import history"
+					className="space-y-3 rounded-lg border border-gray-200 p-5"
+				>
+					<h3 className="text-lg font-semibold">Import history</h3>
+					{isLoadingHistory && (
+						<p role="status" className="text-sm text-gray-600">Loading import history...</p>
+					)}
+					{historyError && (
+						<p role="alert" className="text-sm text-red-700">{historyError}</p>
+					)}
+					{!isLoadingHistory && !historyError && importBatches.length === 0 && (
+						<p className="text-sm text-gray-600">No import batches found for this portfolio.</p>
+					)}
+					{importBatches.length > 0 && (
+						<ul className="divide-y divide-gray-100">
+							{importBatches.map((batch) => (
+								<li key={batch.id} className="flex flex-col gap-2 py-3 sm:flex-row sm:items-center sm:justify-between">
+									<div className="space-y-1">
+										<p className="text-sm font-medium">Batch {batch.id}</p>
+										<p className="text-xs text-gray-600">{batch.report_type.replaceAll("_", " ")} · {batch.created_at}</p>
+										<p className="text-xs font-medium">{batch.status}</p>
+									</div>
+									<button
+										type="button"
+										disabled={isLoadingBatch}
+										onClick={() => void handleReviewBatch(batch.id)}
+										className="rounded-md border border-gray-300 px-3 py-2 text-sm font-medium hover:bg-gray-50 disabled:opacity-50"
+									>
+										Review Batch {batch.id}
+									</button>
+								</li>
+							))}
+						</ul>
+					)}
+				</section>
+			)}
+
 			{stageError && (
 				<section
 					aria-label="Staging errors"
@@ -440,7 +531,7 @@ function DataImportsPage() {
 					<button
 						type="button"
 						disabled={isLoadingBatch}
-						onClick={() => void handleReviewBatch()}
+						onClick={() => void handleReviewBatch(stageResult.batchId)}
 						className="rounded-md border border-gray-300 px-4 py-2 text-sm font-medium hover:bg-gray-50 disabled:opacity-50"
 					>
 						Review Batch
