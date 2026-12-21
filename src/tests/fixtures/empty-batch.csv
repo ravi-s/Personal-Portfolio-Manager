@@ -1,0 +1,2 @@
+symbol,isin,trade_date,exchange,segment,series,trade_type,auction,quantity,price,trade_id,order_id,order_execution_time,source_file,source_row_number,signed_units,validation_flag
+,,,,,,,,,,,,,,,,

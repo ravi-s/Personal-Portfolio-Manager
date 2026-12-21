@@ -807,6 +807,83 @@ describe("Data Imports", () => {
         ).toBeInTheDocument();
     });
 
+    it("displays provider, report type, creation date, and application date in persisted batch metadata", async () => {
+        getImportBatchesMock.mockResolvedValue([persistedBatches[0]]);
+        getImportBatchMock.mockResolvedValue({ batch: persistedBatches[0], items: [] });
+
+        render(<DataImportsPage />);
+        await selectPortfolio("1");
+        fireEvent.click(await screen.findByRole("button", { name: /review batch 41/i }));
+
+        const review = await screen.findByRole("region", { name: /batch review/i });
+        expect(within(review).getByText(/zerodha/i)).toBeInTheDocument();
+        expect(within(review).getByText(/mutual fund transactions/i)).toBeInTheDocument();
+        expect(within(review).getByText(/2026-12-18 10:00:00/)).toBeInTheDocument();
+        expect(within(review).getByText(/2026-12-18 10:05:00/)).toBeInTheDocument();
+    });
+
+    it("shows a dedicated empty state when a persisted batch contains no transaction rows", async () => {
+        getImportBatchesMock.mockResolvedValue([persistedBatches[1]]);
+        getImportBatchMock.mockResolvedValue({ batch: persistedBatches[1], items: [] });
+
+        render(<DataImportsPage />);
+        await selectPortfolio("1");
+        fireEvent.click(await screen.findByRole("button", { name: /review batch 42/i }));
+
+        const review = await screen.findByRole("region", { name: /batch review/i });
+        expect(within(review).getByText(/this batch contains no transaction rows/i)).toBeInTheDocument();
+    });
+
+    it("clears previously displayed details when a later batch review request fails", async () => {
+        getImportBatchesMock.mockResolvedValue(persistedBatches);
+        getImportBatchMock
+            .mockResolvedValueOnce({ batch: persistedBatches[0], items: [] })
+            .mockRejectedValueOnce(new Error("Batch details unavailable"));
+
+        render(<DataImportsPage />);
+        await selectPortfolio("1");
+        fireEvent.click(await screen.findByRole("button", { name: /review batch 41/i }));
+        expect(await screen.findByRole("region", { name: /batch review/i })).toHaveTextContent("Batch 41");
+
+        fireEvent.click(screen.getByRole("button", { name: /review batch 42/i }));
+        expect(await screen.findByRole("alert")).toHaveTextContent("Batch details unavailable");
+        expect(screen.queryByRole("region", { name: /batch review/i })).not.toBeInTheDocument();
+    });
+
+    it("ignores a late batch-detail response after switching portfolios", async () => {
+        let resolveFirstBatch!: (value: Awaited<ReturnType<typeof getImportBatch>>) => void;
+        getImportBatchesMock.mockImplementation(async (portfolioId) =>
+            portfolioId === 1 ? [persistedBatches[1]] : [],
+        );
+        getImportBatchMock.mockReturnValue(new Promise((resolve) => { resolveFirstBatch = resolve; }));
+
+        render(<DataImportsPage />);
+        await selectPortfolio("1");
+        fireEvent.click(await screen.findByRole("button", { name: /review batch 42/i }));
+        expect(getImportBatchMock).toHaveBeenCalledWith(1, 42);
+
+        await selectPortfolio("2");
+        resolveFirstBatch({ batch: persistedBatches[1], items: [] });
+
+        await waitFor(() => {
+            expect(screen.queryByRole("region", { name: /batch review/i })).not.toBeInTheDocument();
+        });
+        expect(screen.queryByText(/batch 42 · staged/i)).not.toBeInTheDocument();
+    });
+
+    it("does not invoke the apply endpoint when reviewing a persisted batch", async () => {
+        getImportBatchesMock.mockResolvedValue([persistedBatches[1]]);
+        getImportBatchMock.mockResolvedValue({ batch: persistedBatches[1], items: [] });
+
+        render(<DataImportsPage />);
+        await selectPortfolio("1");
+        fireEvent.click(await screen.findByRole("button", { name: /review batch 42/i }));
+        await screen.findByRole("region", { name: /batch review/i });
+
+        expect(getImportBatchMock).toHaveBeenCalledWith(1, 42);
+        expect(applyImportBatchMock).not.toHaveBeenCalled();
+    });
+
     it("prevents repeated submissions while staging is in progress", async () => {
         let resolveStage!: (value: {
             batchId: number;

@@ -1496,6 +1496,36 @@ describe("Transaction routes", () => {
         ).toEqual({ count: 0 });
     });
 
+    it("does not expose a batch through another portfolio owned by the same user", async () => {
+        const csv = createZerodhaCsv([{
+            date: "2026-10-01",
+            type: "BUY",
+            quantity: 10,
+            price: 2500,
+            sourceRowNumber: 14,
+        }]);
+        const stageResponse = await injectAuthenticated({
+            method: "POST",
+            url: `/api/portfolios/${portfolioId}/transactions/import/stage`,
+            payload: { csv },
+        });
+        expect(stageResponse.statusCode).toBe(201);
+        const { batchId } = stageResponse.json() as { batchId: number };
+
+        const otherPortfolioId = Number(db.prepare(`
+            INSERT INTO portfolios (user_id, name)
+            VALUES (?, ?)
+        `).run(userId, "Second Owned Portfolio").lastInsertRowid);
+
+        const response = await injectAuthenticated({
+            method: "GET",
+            url: `/api/portfolios/${otherPortfolioId}/transactions/import/batches/${batchId}`,
+        });
+
+        expect(response.statusCode).toBe(404);
+        expect(response.json()).toMatchObject({ error: "Import batch not found" });
+    });
+
     it("rejects applying a batch containing rows that require review with HTTP 409", async () => {
         const csv = createZerodhaCsv([
             {

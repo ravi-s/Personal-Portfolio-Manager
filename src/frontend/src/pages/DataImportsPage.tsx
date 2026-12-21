@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { ApiError } from "../services/api";
 import { getPortfolios, type Portfolio } from "../services/portfolio.service";
@@ -115,6 +115,7 @@ function DataImportsPage() {
 	const [historyError, setHistoryError] = useState<string | null>(null);
 	const [classificationFilter, setClassificationFilter] = useState("ALL");
 	const [currentPage, setCurrentPage] = useState(1);
+	const batchRequestGeneration = useRef(0);
 
 	useEffect(() => {
 		let active = true;
@@ -189,6 +190,8 @@ function DataImportsPage() {
 
 	/** Clears feedback left by a previous staging attempt. */
 	function clearStageFeedback() {
+		// Invalidate any batch-detail request started for the previous selection.
+		batchRequestGeneration.current += 1;
 		setStageResult(null);
 		setStageError(null);
 		setValidationErrors([]);
@@ -217,6 +220,8 @@ function DataImportsPage() {
 			return;
 		}
 
+		const requestGeneration = ++batchRequestGeneration.current;
+		const portfolioId = Number(selectedPortfolioId);
 		setIsLoadingBatch(true);
 		setBatchError(null);
 		setBatchDetails(null);
@@ -224,19 +229,22 @@ function DataImportsPage() {
 		setCurrentPage(1);
 
 		try {
-			const result = await getImportBatch(
-				Number(selectedPortfolioId),
-				batchId,
-			);
-			setBatchDetails(result);
+			const result = await getImportBatch(portfolioId, batchId);
+			if (requestGeneration === batchRequestGeneration.current) {
+				setBatchDetails(result);
+			}
 		} catch (error) {
-			setBatchError(
-				error instanceof Error
-					? error.message
-					: "Unable to retrieve import batch",
-			);
+			if (requestGeneration === batchRequestGeneration.current) {
+				setBatchError(
+					error instanceof Error
+						? error.message
+						: "Unable to retrieve import batch",
+				);
+			}
 		} finally {
-			setIsLoadingBatch(false);
+			if (requestGeneration === batchRequestGeneration.current) {
+				setIsLoadingBatch(false);
+			}
 		}
 	}
 
@@ -560,8 +568,22 @@ function DataImportsPage() {
 						<p className="text-sm text-gray-600">
 							Batch {batchDetails.batch.id} · {batchDetails.batch.status}
 						</p>
+						<dl className="mt-2 grid grid-cols-1 gap-1 text-sm text-gray-600 sm:grid-cols-2">
+							<div><dt className="inline font-medium">Provider: </dt><dd className="inline">{batchDetails.batch.provider}</dd></div>
+							<div><dt className="inline font-medium">Report type: </dt><dd className="inline">{batchDetails.batch.report_type.replaceAll("_", " ")}</dd></div>
+							<div><dt className="inline font-medium">Created: </dt><dd className="inline">{batchDetails.batch.created_at}</dd></div>
+							{batchDetails.batch.applied_at && (
+								<div><dt className="inline font-medium">Applied: </dt><dd className="inline">{batchDetails.batch.applied_at}</dd></div>
+							)}
+						</dl>
 					</div>
 
+					{batchDetails.items.length === 0 ? (
+						<p className="rounded-md bg-gray-50 px-4 py-6 text-center text-sm text-gray-600">
+							This batch contains no transaction rows.
+						</p>
+					) : (
+					<>
 					<div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
 						{([
 							["NEW", "New"],
@@ -672,6 +694,8 @@ function DataImportsPage() {
 							</div>
 						</div>
 					</div>
+					</>
+				)}
 				</section>
 			)}
 		</main>
