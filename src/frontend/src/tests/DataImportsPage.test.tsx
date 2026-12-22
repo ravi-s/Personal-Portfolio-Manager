@@ -140,6 +140,69 @@ describe("Data Imports", () => {
         });
     });
 
+
+    it("offers an explicit apply action for an eligible staged batch", async () => {
+        getImportBatchesMock.mockResolvedValue([persistedBatches[1]]);
+        getImportBatchMock.mockResolvedValue({
+            batch: persistedBatches[1],
+            items: [{ id: 1, batch_id: 42, source_row: 2, transaction_date: "2026-12-01", security_id: 1, security_name: "Fund A", asset_type: "MUTUAL_FUND", type: "BUY", quantity: 10, price: 25, source_file: "mf.csv", source_row_number: 2, isin: "INF000000001", trade_id: "T1", order_id: "O1", transaction_id: null, classification: "NEW", classification_reason: null, duplicate_of_item_id: null }],
+        });
+
+        render(<DataImportsPage />);
+        await selectPortfolio();
+        fireEvent.click(await screen.findByRole("button", { name: /review batch 42/i }));
+
+        const review = await screen.findByRole("region", { name: /batch review/i });
+        expect(within(review).getByRole("button", { name: /apply/i })).toBeInTheDocument();
+        expect(applyImportBatchMock).not.toHaveBeenCalled();
+    });
+
+    it("requires confirmation and reports the backend-confirmed application result", async () => {
+        getImportBatchesMock.mockResolvedValue([persistedBatches[1]]);
+        getImportBatchMock.mockResolvedValue({
+            batch: persistedBatches[1],
+            items: [{ id: 1, batch_id: 42, source_row: 2, transaction_date: "2026-12-01", security_id: 1, security_name: "Fund A", asset_type: "MUTUAL_FUND", type: "BUY", quantity: 10, price: 25, source_file: "mf.csv", source_row_number: 2, isin: "INF000000001", trade_id: "T1", order_id: "O1", transaction_id: null, classification: "NEW", classification_reason: null, duplicate_of_item_id: null }],
+        });
+        applyImportBatchMock.mockResolvedValue({ status: "APPLIED", importedCount: 1 });
+
+        render(<DataImportsPage />);
+        await selectPortfolio();
+        fireEvent.click(await screen.findByRole("button", { name: /review batch 42/i }));
+        fireEvent.click(await screen.findByRole("button", { name: /apply/i }));
+
+        expect(await screen.findByRole("dialog", { name: /confirm.*apply/i })).toBeInTheDocument();
+        expect(applyImportBatchMock).not.toHaveBeenCalled();
+
+        fireEvent.click(screen.getByRole("button", { name: /confirm apply/i }));
+        await waitFor(() => expect(applyImportBatchMock).toHaveBeenCalledWith(1, 42));
+        expect(await screen.findByText(/1 transaction.*applied/i)).toBeInTheDocument();
+        expect(getImportBatchMock).toHaveBeenCalledTimes(2);
+        expect(getImportBatchesMock).toHaveBeenCalledTimes(2);
+    });
+
+    it.each([
+        ["IDENTITY_CONFLICT", /application is blocked.*identity conflicts/i],
+        ["REVIEW_REQUIRED", /application is blocked.*rows requiring review/i],
+    ] as const)("does not offer application for a batch containing %s rows", async (classification, message) => {
+        getImportBatchesMock.mockResolvedValue([persistedBatches[1]]);
+        getImportBatchMock.mockResolvedValue({
+            batch: persistedBatches[1],
+            items: [
+                { id: 1, batch_id: 42, source_row: 2, transaction_date: "2026-12-01", security_id: 1, security_name: "Fund A", asset_type: "MUTUAL_FUND", type: "BUY", quantity: 10, price: 25, source_file: "mf.csv", source_row_number: 2, isin: "INF000000001", trade_id: "T1", order_id: "O1", transaction_id: null, classification: "NEW", classification_reason: null, duplicate_of_item_id: null },
+                { id: 2, batch_id: 42, source_row: 3, transaction_date: "2026-12-01", security_id: 1, security_name: "Fund A", asset_type: "MUTUAL_FUND", type: "BUY", quantity: 10, price: 25, source_file: "mf.csv", source_row_number: 3, isin: "INF000000001", trade_id: "T2", order_id: "O2", transaction_id: null, classification, classification_reason: "Needs attention", duplicate_of_item_id: null },
+            ],
+        });
+
+        render(<DataImportsPage />);
+        await selectPortfolio();
+        fireEvent.click(await screen.findByRole("button", { name: /review batch 42/i }));
+
+        const review = await screen.findByRole("region", { name: /batch review/i });
+        expect(within(review).queryByRole("button", { name: /apply/i })).not.toBeInTheDocument();
+        expect(within(review).getByText(message)).toBeInTheDocument();
+        expect(applyImportBatchMock).not.toHaveBeenCalled();
+    });
+
     it("shows a loading state while portfolios are retrieved", () => {
         getPortfoliosMock.mockReturnValue(
             new Promise(() => {}),

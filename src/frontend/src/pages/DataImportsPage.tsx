@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { ApiError } from "../services/api";
 import { getPortfolios, type Portfolio } from "../services/portfolio.service";
 import {
+	applyImportBatch,
 	getImportBatch,
 	getImportBatches,
 	stageMutualFundCsv,
@@ -115,6 +116,10 @@ function DataImportsPage() {
 	const [historyError, setHistoryError] = useState<string | null>(null);
 	const [classificationFilter, setClassificationFilter] = useState("ALL");
 	const [currentPage, setCurrentPage] = useState(1);
+	const [isApplyConfirmationOpen, setIsApplyConfirmationOpen] = useState(false);
+	const [isApplying, setIsApplying] = useState(false);
+	const [applyError, setApplyError] = useState<string | null>(null);
+	const [applyResult, setApplyResult] = useState<string | null>(null);
 	const batchRequestGeneration = useRef(0);
 
 	useEffect(() => {
@@ -155,16 +160,10 @@ function DataImportsPage() {
 	/** Loads persisted import history whenever the selected portfolio changes. */
 	useEffect(() => {
 		if (!selectedPortfolioId) {
-			setImportBatches([]);
-			setHistoryError(null);
-			setIsLoadingHistory(false);
 			return;
 		}
 
 		let active = true;
-		setIsLoadingHistory(true);
-		setHistoryError(null);
-		setImportBatches([]);
 
 		void getImportBatches(Number(selectedPortfolioId))
 			.then((batches) => {
@@ -197,6 +196,9 @@ function DataImportsPage() {
 		setValidationErrors([]);
 		setBatchDetails(null);
 		setBatchError(null);
+		setApplyError(null);
+		setApplyResult(null);
+		setIsApplyConfirmationOpen(false);
 		setClassificationFilter("ALL");
 		setCurrentPage(1);
 		setIsLoadingBatch(false);
@@ -205,6 +207,9 @@ function DataImportsPage() {
 	/** Updates the selected portfolio and resets import feedback. */
 	function handlePortfolioChange(value: string) {
 		setSelectedPortfolioId(value);
+		setImportBatches([]);
+		setHistoryError(null);
+		setIsLoadingHistory(value !== "");
 		clearStageFeedback();
 	}
 
@@ -245,6 +250,44 @@ function DataImportsPage() {
 			if (requestGeneration === batchRequestGeneration.current) {
 				setIsLoadingBatch(false);
 			}
+		}
+	}
+
+	/** Applies the currently reviewed batch only after explicit confirmation. */
+	async function handleConfirmApply() {
+		if (!selectedPortfolioId || !batchDetails || isApplying) return;
+		const portfolioId = Number(selectedPortfolioId);
+		const batchId = batchDetails.batch.id;
+		setIsApplying(true);
+		setApplyError(null);
+		setApplyResult(null);
+		setIsApplyConfirmationOpen(false);
+		try {
+			const result = await applyImportBatch(portfolioId, batchId);
+			setApplyResult(`${result.importedCount} transaction${result.importedCount === 1 ? "" : "s"} applied successfully.`);
+			const [updatedBatch, updatedHistory] = await Promise.all([
+				getImportBatch(portfolioId, batchId),
+				getImportBatches(portfolioId),
+			]);
+			setBatchDetails(updatedBatch);
+			setImportBatches(updatedHistory);
+			setHistoryError(null);
+		} catch (error) {
+			setApplyError(error instanceof Error ? error.message : "Unable to apply import batch. Refresh the batch status before retrying.");
+			// An interrupted response may leave the outcome uncertain. Re-read persisted
+			// state before deciding whether another application attempt is available.
+			try {
+				const [updatedBatch, updatedHistory] = await Promise.all([
+					getImportBatch(portfolioId, batchId),
+					getImportBatches(portfolioId),
+				]);
+				setBatchDetails(updatedBatch);
+				setImportBatches(updatedHistory);
+			} catch {
+				setApplyError("The application result could not be confirmed. Batch status could not be refreshed; do not retry until its status is verified.");
+			}
+		} finally {
+			setIsApplying(false);
 		}
 	}
 
@@ -313,6 +356,14 @@ function DataImportsPage() {
 	for (const item of batchDetails?.items ?? []) {
 		classificationCounts[item.classification] += 1;
 	}
+	const canApplyBatch = Boolean(
+		batchDetails &&
+		batchDetails.batch.status === "STAGED" &&
+		batchDetails.items.length > 0 &&
+		classificationCounts.IDENTITY_CONFLICT === 0 &&
+		classificationCounts.REVIEW_REQUIRED === 0 &&
+		!isApplying,
+	);
 
 	const filteredBatchItems = (batchDetails?.items ?? []).filter(
 		(item) => classificationFilter === "ALL" || item.classification === classificationFilter,
@@ -604,6 +655,33 @@ function DataImportsPage() {
 						Classifications are read-only. Reviewing this batch does not apply
 						transactions or change portfolio holdings.
 					</p>
+					{applyResult && <p role="status" className="text-sm text-green-700">{applyResult}</p>}
+					{applyError && <p role="alert" className="text-sm text-red-700">{applyError}</p>}
+					{batchDetails.batch.status === "STAGED" && (
+						<div className="space-y-2">
+							{(classificationCounts.IDENTITY_CONFLICT > 0 || classificationCounts.REVIEW_REQUIRED > 0) ? (
+								<p className="text-sm text-amber-700">
+									{classificationCounts.IDENTITY_CONFLICT > 0
+										? "Application is blocked because this batch contains identity conflicts."
+										: "Application is blocked because this batch contains rows requiring review."}
+								</p>
+							) : (
+								<button type="button" disabled={!canApplyBatch} onClick={() => { setApplyError(null); setIsApplyConfirmationOpen(true); }} className="rounded-md bg-blue-700 px-4 py-2 text-sm font-medium text-white disabled:cursor-not-allowed disabled:opacity-50">
+									Apply {classificationCounts.NEW} new transaction{classificationCounts.NEW === 1 ? "" : "s"}
+								</button>
+							)}
+						</div>
+					)}
+					{isApplyConfirmationOpen && (
+						<div role="dialog" aria-modal="true" aria-labelledby="confirm-apply-heading" className="rounded-md border border-blue-200 bg-blue-50 p-4">
+							<h4 id="confirm-apply-heading" className="font-semibold">Confirm apply batch {batchDetails.batch.id}</h4>
+							<p className="mt-2 text-sm">Apply {classificationCounts.NEW} new transaction{classificationCounts.NEW === 1 ? "" : "s"} to this portfolio? Only new transactions will be imported. Duplicate rows will be retained for audit and will not be imported again.</p>
+							<div className="mt-3 flex gap-2">
+								<button type="button" disabled={isApplying} onClick={() => setIsApplyConfirmationOpen(false)} className="rounded-md border border-gray-300 px-3 py-2 text-sm">Cancel</button>
+								<button type="button" disabled={isApplying} onClick={() => void handleConfirmApply()} className="rounded-md bg-blue-700 px-3 py-2 text-sm font-medium text-white">Confirm Apply</button>
+							</div>
+						</div>
+					)}
 
 					<div className="space-y-3">
 						<div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
