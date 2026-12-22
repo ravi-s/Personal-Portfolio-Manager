@@ -92,13 +92,15 @@ export class TransactionService {
                     throw new Error("Holding not found");
                 }
 
-                if (quantity > holding.quantity) {
+                const QUANTITY_TOLERANCE = 1e-9;
+                if (quantity > holding.quantity + QUANTITY_TOLERANCE) {
                     throw new Error("Insufficient holding");
                 }
 
+                const quantityToDeduct = Math.min(quantity, holding.quantity);
                 this.holdingRepository.updateQuantity(
                     holding.id,
-                    -quantity
+                    -quantityToDeduct
                 );
             }
 

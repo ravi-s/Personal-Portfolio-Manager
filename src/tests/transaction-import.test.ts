@@ -657,6 +657,101 @@ describe("Transaction CSV import", () => {
         expect(importHistory).toEqual([]);
     });
 
+    it("allows a SELL when the available holding differs only by floating-point precision", () => {
+        const csv = [
+            "transactionDate,securityId,type,quantity,price",
+            `2026-10-01,${securityId},BUY,22.595999999999997,2500`,
+            `2026-10-03,${securityId},SELL,22.596,2550`,
+        ].join("\n");
+
+        importService.importCsv(userId, portfolioId, csv);
+
+        const holding = db.prepare(`
+            SELECT quantity
+            FROM holdings
+            WHERE portfolio_id = ? AND security_id = ?
+        `).get(portfolioId, securityId);
+
+        expect(holding).toEqual({ quantity: 0 });
+    });
+
+    it("applies a Zerodha-format staged SELL when the difference is only floating-point precision", () => {
+        const csv = [
+            mutualFundHeaders.join(","),
+            [
+                "INE000A01011",
+                "2026-10-01",
+                "buy",
+                "22.595999999999997",
+                "2500",
+                "trade-001",
+                "order-001",
+                "zerodha-test.csv",
+                "14",
+                "22.595999999999997",
+                "MATCHED_TO_ORIGINAL_ANNUAL_EXPORTS",
+            ].join(","),
+            [
+                "INE000A01011",
+                "2026-10-03",
+                "sell",
+                "22.596",
+                "2550",
+                "trade-002",
+                "order-002",
+                "zerodha-test.csv",
+                "22",
+                "-22.596",
+                "MATCHED_TO_ORIGINAL_ANNUAL_EXPORTS",
+            ].join(","),
+        ].join("\n");
+
+        const staged = importService.stageCsv(userId, portfolioId, csv);
+        importService.applyStagedBatch(
+            userId,
+            portfolioId,
+            staged.batch.id
+        );
+
+        const holding = db.prepare(`
+            SELECT quantity
+            FROM holdings
+            WHERE portfolio_id = ? AND security_id = ?
+        `).get(portfolioId, securityId);
+
+        expect(holding).toEqual({ quantity: 0 });
+    });
+
+    it("rejects a SELL that exceeds the available holding", () => {
+        const csv = [
+            "transactionDate,securityId,type,quantity,price",
+            `2026-10-01,${securityId},BUY,22.595,2500`,
+            `2026-10-03,${securityId},SELL,22.596,2550`,
+        ].join("\n");
+
+        expect(() => importService.importCsv(userId, portfolioId, csv)).toThrow(
+            "Insufficient holding"
+        );
+    });
+
+    it("updates the holding after an ordinary partial SELL", () => {
+        const csv = [
+            "transactionDate,securityId,type,quantity,price",
+            `2026-10-01,${securityId},BUY,100,2500`,
+            `2026-10-03,${securityId},SELL,40,2550`,
+        ].join("\n");
+
+        importService.importCsv(userId, portfolioId, csv);
+
+        const holding = db.prepare(`
+            SELECT quantity
+            FROM holdings
+            WHERE portfolio_id = ? AND security_id = ?
+        `).get(portfolioId, securityId);
+
+        expect(holding).toEqual({ quantity: 60 });
+    });
+
     it("leaves the database unchanged when the second CSV row is missing a required value", () => {
         const csv = [
             "transactionDate,securityId,type,quantity,price",
