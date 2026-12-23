@@ -1,7 +1,6 @@
 import Fastify from "fastify";
 // import type { FastifyPluginAsync } from "fastify";
 import { assertSchemaReady } from "./db/schema-readiness.js";
-import { HoldingService } from "./services/holding.ts";
 
 import cookie from "@fastify/cookie";
 
@@ -15,7 +14,6 @@ import { SessionRepository } from "./repositories/session.js";
 import { securityRoutes } from "./routes/security.js";
 import { userRoutes } from "./routes/user.js";
 import { portfolioRoutes } from "./routes/portfolio.js";
-import { holdingRoutes } from "./routes/holding.js";
 import { transactionRoutes } from "./routes/transaction.js";
 import db from "./db/database.js";
 
@@ -56,10 +54,6 @@ await app.register(userRoutes, {
     sessionService,
 });
 await app.register(portfolioRoutes, {
-    sessionService,
-});
-await app.register(holdingRoutes, {
-    service: new HoldingService(db),
     sessionService,
 });
 await app.register(transactionRoutes, {
