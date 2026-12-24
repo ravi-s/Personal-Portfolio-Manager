@@ -1,5 +1,12 @@
 import type { Database } from "better-sqlite3";
 
+type PortfolioHolding = {
+    holding_id: number;
+    security_id: number;
+    security_name: string;
+    quantity: number;
+};
+
 export class PortfolioRepository {
     constructor(private readonly db: Database) { }
     create(userId: number, name: string) {
@@ -34,7 +41,7 @@ export class PortfolioRepository {
             .all(userId) as { id: number; user_id: number; name: string }[];
     }
 
-    findHoldings(portfolioId: number) {
+    findHoldings(portfolioId: number): PortfolioHolding[] {
         return this.db
             .prepare(`
                 SELECT
@@ -48,6 +55,6 @@ export class PortfolioRepository {
                 WHERE holdings.portfolio_id = ?
                 ORDER BY securities.name
             `)
-            .all(portfolioId);
+            .all(portfolioId) as PortfolioHolding[];
     }
 }

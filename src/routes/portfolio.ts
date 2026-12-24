@@ -3,6 +3,7 @@ import { z } from "zod";
 import { PortfolioService } from "../services/portfolio.js";
 import db from "../db/database.ts";
 import { DateOnlySchema } from "../schema/date.ts";
+import { currentIstDate } from "../utils/date.js";
 
 import { TransactionService } from "../services/transaction.js";
 import { PortfolioPerformanceService } from "../services/portfolio-performance.js";
@@ -164,7 +165,12 @@ export async function portfolioRoutes(
                 });
             }
 
-            return portfolioService.getHoldings(Number(id));
+            const asOfDate = currentIstDate();
+            return {
+                portfolioId: portfolio.id,
+                asOfDate,
+                holdings: portfolioService.getHoldings(portfolio.id, asOfDate),
+            };
         }
     );
 
@@ -202,10 +208,11 @@ export async function portfolioRoutes(
                 });
             }
 
-            return portfolioService.getHoldingsAsOf(
-                Number(id),
-                date
-            );
+            return {
+                portfolioId: portfolio.id,
+                asOfDate: date,
+                holdings: portfolioService.getHoldingsAsOf(portfolio.id, date),
+            };
         }
     );
 

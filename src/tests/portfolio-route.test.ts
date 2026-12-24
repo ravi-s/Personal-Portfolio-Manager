@@ -713,6 +713,220 @@ describe("Portfolio routes", () => {
     });
 
 
+    it("returns a common envelope for current and historical holdings with their respective date boundaries", async () => {
+        const testPortfolioId = Number(db.prepare(`
+            INSERT INTO portfolios (user_id, name) VALUES (1, ?)
+        `).run("Holdings Route Contract").lastInsertRowid);
+        const activeSecurityId = Number(db.prepare(`
+            INSERT INTO securities (name) VALUES (?)
+        `).run("Active Route Security").lastInsertRowid);
+        const soldSecurityId = Number(db.prepare(`
+            INSERT INTO securities (name) VALUES (?)
+        `).run("Sold Route Security").lastInsertRowid);
+        const futureSecurityId = Number(db.prepare(`
+            INSERT INTO securities (name) VALUES (?)
+        `).run("Future Route Security").lastInsertRowid);
+
+        // Start with two positions; the next day one splits and the other is sold.
+        transactionService.create(testPortfolioId, activeSecurityId, "BUY", 10, 100, "2026-09-24");
+        transactionService.create(testPortfolioId, soldSecurityId, "BUY", 4, 100, "2026-09-24");
+        transactionService.createSplit(testPortfolioId, activeSecurityId, 2, 1, "2026-09-25");
+        transactionService.create(testPortfolioId, soldSecurityId, "SELL", 4, 100, "2026-09-25");
+        // These future purchases must not affect holdings before September 26.
+        transactionService.create(testPortfolioId, activeSecurityId, "BUY", 5, 100, "2026-09-26");
+        transactionService.create(testPortfolioId, futureSecurityId, "BUY", 7, 100, "2026-09-26");
+
+        // Current holdings include persisted IDs and names, unlike historical holdings.
+        const activeHoldingId = Number(db.prepare(`
+            SELECT id FROM holdings WHERE portfolio_id = ? AND security_id = ?
+        `).pluck().get(testPortfolioId, activeSecurityId));
+        const soldHoldingId = Number(db.prepare(`
+            SELECT id FROM holdings WHERE portfolio_id = ? AND security_id = ?
+        `).pluck().get(testPortfolioId, soldSecurityId));
+        vi.useFakeTimers({ toFake: ["Date"] });
+        try {
+            // 18:29:59 UTC is 23:59:59 IST on September 24.
+            vi.setSystemTime(new Date("2026-09-24T18:29:59.000Z"));
+            const headers = { cookie: await authenticatedCookie() };
+            const beforeMidnight = await app.inject({
+                method: "GET",
+                url: `/api/portfolios/${testPortfolioId}/holdings`,
+                headers,
+            });
+
+            expect(beforeMidnight.statusCode).toBe(200);
+            expect(beforeMidnight.json()).toEqual({
+                portfolioId: testPortfolioId,
+                asOfDate: "2026-09-24",
+                holdings: [
+                    {
+                        holding_id: activeHoldingId,
+                        security_id: activeSecurityId,
+                        security_name: "Active Route Security",
+                        quantity: 10,
+                    },
+                    {
+                        holding_id: soldHoldingId,
+                        security_id: soldSecurityId,
+                        security_name: "Sold Route Security",
+                        quantity: 4,
+                    },
+                ],
+            });
+
+            // At midnight IST, the split and sale become effective.
+            vi.setSystemTime(new Date("2026-09-24T18:30:00.000Z"));
+            const afterMidnight = await app.inject({
+                method: "GET",
+                url: `/api/portfolios/${testPortfolioId}/holdings`,
+                headers,
+            });
+
+            expect(afterMidnight.statusCode).toBe(200);
+            expect(afterMidnight.json()).toEqual({
+                portfolioId: testPortfolioId,
+                asOfDate: "2026-09-25",
+                holdings: [
+                    {
+                        holding_id: activeHoldingId,
+                        security_id: activeSecurityId,
+                        security_name: "Active Route Security",
+                        quantity: 20,
+                    },
+                ],
+            });
+
+            // Historical responses use the requested date and contain only IDs and quantities.
+            const historical = await app.inject({
+                method: "GET",
+                url: `/api/portfolios/${testPortfolioId}/holdings/as-of?date=2026-09-24&exchange=NSE`,
+                headers,
+            });
+
+            expect(historical.statusCode).toBe(200);
+            expect(historical.json()).toEqual({
+                portfolioId: testPortfolioId,
+                asOfDate: "2026-09-24",
+                holdings: [
+                    { security_id: activeSecurityId, quantity: 10 },
+                    { security_id: soldSecurityId, quantity: 4 },
+                ],
+            });
+
+            const historicalNextDay = await app.inject({
+                method: "GET",
+                url: `/api/portfolios/${testPortfolioId}/holdings/as-of?date=2026-09-25&exchange=NSE`,
+                headers,
+            });
+
+            expect(historicalNextDay.statusCode).toBe(200);
+            expect(historicalNextDay.json()).toEqual({
+                portfolioId: testPortfolioId,
+                asOfDate: "2026-09-25",
+                holdings: [
+                    { security_id: activeSecurityId, quantity: 20 },
+                ],
+            });
+
+            // A future as-of date includes transactions excluded from current holdings.
+            const historicalFuture = await app.inject({
+                method: "GET",
+                url: `/api/portfolios/${testPortfolioId}/holdings/as-of?date=2026-09-26&exchange=NSE`,
+                headers,
+            });
+
+            expect(historicalFuture.statusCode).toBe(200);
+            expect(historicalFuture.json()).toEqual({
+                portfolioId: testPortfolioId,
+                asOfDate: "2026-09-26",
+                holdings: [
+                    { security_id: activeSecurityId, quantity: 25 },
+                    { security_id: futureSecurityId, quantity: 7 },
+                ],
+            });
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it("uses the response date for reconstruction even if IST midnight passes", async () => {
+        vi.useFakeTimers({ toFake: ["Date"] });
+        const getHoldings = portfolioService.getHoldings.bind(portfolioService);
+        const holdingsSpy = vi.spyOn(portfolioService, "getHoldings")
+            .mockImplementation((id, date) => {
+                vi.setSystemTime(new Date("2026-09-23T18:30:00.000Z"));
+                return getHoldings(id, date);
+            });
+        try {
+            vi.setSystemTime(new Date("2026-09-23T18:29:59.000Z"));
+            const response = await app.inject({
+                method: "GET",
+                url: `/api/portfolios/${portfolioId}/holdings`,
+                headers: {
+                    cookie: await authenticatedCookie(),
+                },
+            });
+
+            expect(response.statusCode).toBe(200);
+            expect(response.json()).toEqual({
+                portfolioId,
+                asOfDate: "2026-09-23",
+                holdings: [{
+                    holding_id: expect.any(Number),
+                    security_id: securityId,
+                    security_name: "Test Security",
+                    quantity: 100,
+                }],
+            });
+        } finally {
+            holdingsSpy.mockRestore();
+            vi.useRealTimers();
+        }
+    });
+
+    it("returns the common envelope when there are no holdings", async () => {
+        vi.useFakeTimers({ toFake: ["Date"] });
+        try {
+            vi.setSystemTime(new Date("2026-09-21T12:00:00.000Z"));
+            const headers = { cookie: await authenticatedCookie() };
+            const current = await app.inject({
+                method: "GET",
+                url: `/api/portfolios/${portfolioId}/holdings`,
+                headers,
+            });
+            const historical = await app.inject({
+                method: "GET",
+                url: `/api/portfolios/${portfolioId}/holdings/as-of?date=2026-09-21&exchange=NSE`,
+                headers,
+            });
+
+            const expected = {
+                portfolioId,
+                asOfDate: "2026-09-21",
+                holdings: [],
+            };
+            expect(current.statusCode).toBe(200);
+            expect(current.json()).toEqual(expected);
+            expect(historical.statusCode).toBe(200);
+            expect(historical.json()).toEqual(expected);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it("rejects an invalid historical holdings date", async () => {
+        const response = await app.inject({
+            method: "GET",
+            url: `/api/portfolios/${portfolioId}/holdings/as-of?date=2026-02-31&exchange=NSE`,
+            headers: {
+                cookie: await authenticatedCookie(),
+            },
+        });
+
+        expect(response.statusCode).toBe(400);
+        expect(response.json()).toMatchObject({ error: "Invalid date" });
+    });
+
     it("rejects unauthenticated access to portfolio holdings", async () => {
         const response = await app.inject({
             method: "GET",

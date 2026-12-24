@@ -1,5 +1,5 @@
 import Database from "better-sqlite3";
-import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
 import { runMigrations } from "../db/migration-runner.js";
 import { PortfolioService } from "../services/portfolio.js";
 import { TransactionService } from "../services/transaction.js";
@@ -488,5 +488,182 @@ describe("PortfolioService", () => {
         expect(result.known_market_value).toBe(2650);
         expect(result.positions).toHaveLength(2);
     });
+
+
+    it("reconstructs current holdings with split-adjusted quantities", () => {
+        const portfolioId = Number(
+            testDb.prepare(`
+            INSERT INTO portfolios (user_id, name)
+            VALUES (1, ?)
+        `).run("Current Holdings Split Test").lastInsertRowid
+        );
+
+        const securityId = Number(
+            testDb.prepare(`
+            INSERT INTO securities (name)
+            VALUES (?)
+        `).run("Split Test Security").lastInsertRowid
+        );
+
+        const transactionService = new TransactionService(testDb);
+
+        transactionService.create(
+            portfolioId, securityId, "BUY", 10, 100, "2026-09-21"
+        );
+
+        transactionService.createSplit(
+            portfolioId, securityId, 2, 1, "2026-09-22"
+        );
+
+        const currentHoldings = portfolioService.getHoldings(portfolioId);
+
+        expect(currentHoldings).toHaveLength(1);
+        expect(currentHoldings[0]).toMatchObject({
+            security_id: securityId,
+            quantity: 20,
+        });
+    });
+
+    it("excludes fully sold securities from current holdings", () => {
+        const portfolioId = Number(
+            testDb.prepare(`
+            INSERT INTO portfolios (user_id, name)
+            VALUES (1, ?)
+        `).run("Fully Sold Holdings Test").lastInsertRowid
+        );
+
+        const securityId = Number(
+            testDb.prepare(`
+            INSERT INTO securities (name)
+            VALUES (?)
+        `).run("Fully Sold Security").lastInsertRowid
+        );
+
+        const transactionService = new TransactionService(testDb);
+
+        transactionService.create(
+            portfolioId, securityId, "BUY", 10, 100, "2026-09-21"
+        );
+
+        transactionService.create(
+            portfolioId, securityId, "SELL", 10, 120, "2026-09-22"
+        );
+
+        const currentHoldings = portfolioService.getHoldings(portfolioId);
+
+        expect(currentHoldings).toHaveLength(0);
+    });
+
+    it("includes a security again after a subsequent BUY", () => {
+        const portfolioId = Number(
+            testDb.prepare(`
+            INSERT INTO portfolios (user_id, name)
+            VALUES (1, ?)
+        `).run("Re-entry Holdings Test").lastInsertRowid
+        );
+
+        const securityId = Number(
+            testDb.prepare(`
+            INSERT INTO securities (name)
+            VALUES (?)
+        `).run("Re-entry Security").lastInsertRowid
+        );
+
+        const transactionService = new TransactionService(testDb);
+
+        transactionService.create(
+            portfolioId, securityId, "BUY", 10, 100, "2026-09-21"
+        );
+
+        transactionService.create(
+            portfolioId, securityId, "SELL", 10, 120, "2026-09-22"
+        );
+
+        transactionService.create(
+            portfolioId, securityId, "BUY", 4, 110, "2026-09-24"
+        );
+
+        const currentHoldings = portfolioService.getHoldings(portfolioId);
+
+        expect(currentHoldings).toHaveLength(1);
+        expect(currentHoldings[0]).toMatchObject({
+            security_id: securityId,
+            quantity: 4,
+        });
+    });
+
+    it("uses the current IST date and preserves holding metadata and ordering", () => {
+        const portfolioId = Number(testDb.prepare(`
+            INSERT INTO portfolios (user_id, name) VALUES (1, ?)
+        `).run("IST Boundary Holdings Test").lastInsertRowid);
+        const zSecurityId = Number(testDb.prepare(`
+            INSERT INTO securities (name) VALUES (?)
+        `).run("Z Boundary Security").lastInsertRowid);
+        const aSecurityId = Number(testDb.prepare(`
+            INSERT INTO securities (name) VALUES (?)
+        `).run("A Boundary Security").lastInsertRowid);
+        const transactionService = new TransactionService(testDb);
+
+        transactionService.create(portfolioId, zSecurityId, "BUY", 10, 100, "2026-09-24");
+        transactionService.create(portfolioId, aSecurityId, "BUY", 5, 100, "2026-09-25");
+        transactionService.create(portfolioId, zSecurityId, "BUY", 3, 100, "2026-09-25");
+
+        vi.useFakeTimers();
+        try {
+            vi.setSystemTime(new Date("2026-09-24T18:29:59.000Z"));
+            expect(portfolioService.getHoldings(portfolioId)).toEqual([
+                {
+                    holding_id: expect.any(Number),
+                    security_id: zSecurityId,
+                    security_name: "Z Boundary Security",
+                    quantity: 10,
+                },
+            ]);
+
+            vi.setSystemTime(new Date("2026-09-24T18:30:00.000Z"));
+            expect(portfolioService.getHoldings(portfolioId)).toEqual([
+                {
+                    holding_id: expect.any(Number),
+                    security_id: aSecurityId,
+                    security_name: "A Boundary Security",
+                    quantity: 5,
+                },
+                {
+                    holding_id: expect.any(Number),
+                    security_id: zSecurityId,
+                    security_name: "Z Boundary Security",
+                    quantity: 13,
+                },
+            ]);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it("reports missing metadata for a reconstructed holding", () => {
+        const portfolioId = Number(testDb.prepare(`
+            INSERT INTO portfolios (user_id, name) VALUES (1, ?)
+        `).run("Missing Holding Metadata Test").lastInsertRowid);
+        const securityId = Number(testDb.prepare(`
+            INSERT INTO securities (name) VALUES (?)
+        `).run("Missing Holding Metadata Security").lastInsertRowid);
+
+        new TransactionService(testDb).create(
+            portfolioId, securityId, "BUY", 1, 100, "2026-09-21"
+        );
+        testDb.prepare(`
+            DELETE FROM holdings WHERE portfolio_id = ? AND security_id = ?
+        `).run(portfolioId, securityId);
+
+        vi.useFakeTimers();
+        try {
+            vi.setSystemTime(new Date("2026-09-22T00:00:00.000Z"));
+            expect(() => portfolioService.getHoldings(portfolioId))
+                .toThrow(`Missing holding metadata for portfolio ${portfolioId}`);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
 
 });

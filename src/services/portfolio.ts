@@ -6,6 +6,7 @@ import { TransactionService } from "./transaction.js";
 import { SecurityRepository } from "../repositories/security.js";
 
 import { PriceResolver } from "./price-resolver.js";
+import { currentIstDate } from "../utils/date.js";
 import type Database from "better-sqlite3";
 
 
@@ -81,8 +82,29 @@ export class PortfolioService {
         return this.portfolioRepository.findByUserId(userId);
     }
 
-    getHoldings(portfolioId: number) {
-        return this.portfolioRepository.findHoldings(portfolioId);
+    getHoldings(
+        portfolioId: number,
+        asOfDate: string = currentIstDate()
+    ): ReturnType<PortfolioRepository["findHoldings"]> {
+        const quantities = new Map(
+            this.transactionService.findSecuritiesHeldAsOf(portfolioId, asOfDate)
+                .map(({ security_id, quantity }) => [security_id, quantity] as const)
+        );
+        const holdings: ReturnType<PortfolioRepository["findHoldings"]> = [];
+
+        for (const holding of this.portfolioRepository.findHoldings(portfolioId)) {
+            const quantity = quantities.get(holding.security_id);
+            if (quantity !== undefined) {
+                holdings.push({ ...holding, quantity });
+                quantities.delete(holding.security_id);
+            }
+        }
+
+        if (quantities.size > 0) {
+            throw new Error(`Missing holding metadata for portfolio ${portfolioId}`);
+        }
+
+        return holdings;
     }
 
     getHoldingsAsOf(portfolioId: number, date: string) {

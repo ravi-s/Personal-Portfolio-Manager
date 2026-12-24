@@ -1,3 +1,10 @@
+/** Returns the current calendar date in IST, which is UTC+05:30 year-round. */
+export function currentIstDate(): string {
+    return new Date(Date.now() + 330 * 60 * 1000)
+        .toISOString()
+        .slice(0, 10);
+}
+
 /**
  * Returns the calendar date immediately preceding the given ISO date string.
  */

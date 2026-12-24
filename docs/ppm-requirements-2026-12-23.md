@@ -60,6 +60,15 @@
 
 ### 4.1 Contract
 
+The current holdings and historical holdings endpoints return the common
+envelope `{ portfolioId, asOfDate, holdings }`. `asOfDate` is the current IST
+calendar date for current holdings and the requested date for historical
+holdings, formatted as `YYYY-MM-DD`. Current holding records contain
+`holding_id`, `security_id`, `security_name`, and `quantity`; historical
+records contain `security_id` and `quantity`. Empty results use an empty
+`holdings` array. The historical endpoint currently still requires an
+`exchange` query parameter; removing that requirement remains outstanding.
+
 Before implementing the Holdings page, document and test a stable backend response that provides, at minimum:
 - portfolio identity;
 - security identity (preferably ISIN as the stable external identifier), instrument name and asset/instrument classification;
