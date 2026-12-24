@@ -869,3 +869,217 @@ describe("TransactionService stock-split history", () => {
     });
 
 });
+
+function createHistoryTestContext() {
+    const db = new Database(":memory:");
+    db.pragma("foreign_keys = ON");
+    runMigrations(db);
+
+    db.prepare(`
+        INSERT INTO users (name, email)
+        VALUES (?, ?)
+    `).run("Holdings Lifecycle User", "holdings-lifecycle@example.com");
+
+    const portfolioId = Number(
+        db.prepare(`
+            INSERT INTO portfolios (user_id, name)
+            VALUES (?, ?)
+        `).run(1, "Holdings Lifecycle Portfolio").lastInsertRowid
+    );
+
+    const securityId = Number(
+        db.prepare(`
+            INSERT INTO securities (name)
+            VALUES (?)
+        `).run("Holdings Lifecycle Security").lastInsertRowid
+    );
+
+    return {
+        db,
+        portfolioId,
+        securityId,
+        transactionService: new TransactionService(db),
+    };
+}
+
+describe("TransactionService holdings lifecycle", () => {
+    it("excludes a fully sold security from holdings", () => {
+        const {
+            db,
+            portfolioId,
+            securityId,
+            transactionService,
+        } = createHistoryTestContext();
+
+        try {
+            transactionService.create(
+                portfolioId, securityId, "BUY", 10, 100, "2026-09-21"
+            );
+
+            transactionService.create(
+                portfolioId, securityId, "SELL", 10, 120, "2026-09-22"
+            );
+
+            expect(
+                transactionService.findSecuritiesHeldAsOf(
+                    portfolioId, "2026-09-21"
+                )
+            ).toEqual([
+                { security_id: securityId, quantity: 10 },
+            ]);
+
+            expect(
+                transactionService.findSecuritiesHeldAsOf(
+                    portfolioId, "2026-09-22"
+                )
+            ).toEqual([]);
+        } finally {
+            db.close();
+        }
+    });
+
+    it("restores a security after a subsequent BUY following a full sale", () => {
+        const {
+            db,
+            portfolioId,
+            securityId,
+            transactionService,
+        } = createHistoryTestContext();
+
+        try {
+            transactionService.create(
+                portfolioId, securityId, "BUY", 10, 100, "2026-09-21"
+            );
+
+            transactionService.create(
+                portfolioId, securityId, "SELL", 10, 120, "2026-09-22"
+            );
+
+            transactionService.create(
+                portfolioId, securityId, "BUY", 4, 110, "2026-09-24"
+            );
+
+            expect(
+                transactionService.findSecuritiesHeldAsOf(
+                    portfolioId, "2026-09-22"
+                )
+            ).toEqual([]);
+
+            expect(
+                transactionService.findSecuritiesHeldAsOf(
+                    portfolioId, "2026-09-24"
+                )
+            ).toEqual([
+                { security_id: securityId, quantity: 4 },
+            ]);
+        } finally {
+            db.close();
+        }
+    });
+
+    it("excludes transactions dated after the requested as-of date", () => {
+        const {
+            db,
+            portfolioId,
+            securityId,
+            transactionService,
+        } = createHistoryTestContext();
+
+        try {
+            transactionService.create(
+                portfolioId, securityId, "BUY", 10, 100, "2026-09-21"
+            );
+
+            transactionService.create(
+                portfolioId, securityId, "BUY", 5, 110, "2026-09-23"
+            );
+
+            expect(
+                transactionService.findSecuritiesHeldAsOf(
+                    portfolioId, "2026-09-22"
+                )
+            ).toEqual([
+                { security_id: securityId, quantity: 10 },
+            ]);
+
+            expect(
+                transactionService.findSecuritiesHeldAsOf(
+                    portfolioId, "2026-09-23"
+                )
+            ).toEqual([
+                { security_id: securityId, quantity: 15 },
+            ]);
+        } finally {
+            db.close();
+        }
+    });
+
+    it("applies a split before processing a subsequent SELL", () => {
+        const {
+            db,
+            portfolioId,
+            securityId,
+            transactionService,
+        } = createHistoryTestContext();
+
+        try {
+            transactionService.create(
+                portfolioId, securityId, "BUY", 10, 100, "2026-09-21"
+            );
+
+            transactionService.createSplit(
+                portfolioId, securityId, 2, 1, "2026-09-22"
+            );
+
+            transactionService.create(
+                portfolioId, securityId, "SELL", 5, 60, "2026-09-23"
+            );
+
+            expect(
+                transactionService.findSecuritiesHeldAsOf(
+                    portfolioId, "2026-09-23"
+                )
+            ).toEqual([
+                { security_id: securityId, quantity: 15 },
+            ]);
+        } finally {
+            db.close();
+        }
+    });
+
+    it("applies a subsequent BUY to the split-adjusted quantity", () => {
+        const {
+            db,
+            portfolioId,
+            securityId,
+            transactionService,
+        } = createHistoryTestContext();
+
+        try {
+            transactionService.create(
+                portfolioId, securityId, "BUY", 10, 100, "2026-09-21"
+            );
+
+            transactionService.createSplit(
+                portfolioId, securityId, 2, 1, "2026-09-22"
+            );
+
+            transactionService.create(
+                portfolioId, securityId, "BUY", 5, 60, "2026-09-23"
+            );
+
+            expect(
+                transactionService.findSecuritiesHeldAsOf(
+                    portfolioId, "2026-09-23"
+                )
+            ).toEqual([
+                { security_id: securityId, quantity: 25 },
+            ]);
+        } finally {
+            db.close();
+        }
+    });
+});
+
+
+
