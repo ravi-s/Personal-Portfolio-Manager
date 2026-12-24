@@ -799,7 +799,7 @@ describe("Portfolio routes", () => {
             // Historical responses use the requested date and contain only IDs and quantities.
             const historical = await app.inject({
                 method: "GET",
-                url: `/api/portfolios/${testPortfolioId}/holdings/as-of?date=2026-09-24&exchange=NSE`,
+                url: `/api/portfolios/${testPortfolioId}/holdings/as-of?date=2026-09-24`,
                 headers,
             });
 
@@ -815,7 +815,7 @@ describe("Portfolio routes", () => {
 
             const historicalNextDay = await app.inject({
                 method: "GET",
-                url: `/api/portfolios/${testPortfolioId}/holdings/as-of?date=2026-09-25&exchange=NSE`,
+                url: `/api/portfolios/${testPortfolioId}/holdings/as-of?date=2026-09-25`,
                 headers,
             });
 
@@ -831,7 +831,7 @@ describe("Portfolio routes", () => {
             // A future as-of date includes transactions excluded from current holdings.
             const historicalFuture = await app.inject({
                 method: "GET",
-                url: `/api/portfolios/${testPortfolioId}/holdings/as-of?date=2026-09-26&exchange=NSE`,
+                url: `/api/portfolios/${testPortfolioId}/holdings/as-of?date=2026-09-26`,
                 headers,
             });
 
@@ -896,7 +896,7 @@ describe("Portfolio routes", () => {
             });
             const historical = await app.inject({
                 method: "GET",
-                url: `/api/portfolios/${portfolioId}/holdings/as-of?date=2026-09-21&exchange=NSE`,
+                url: `/api/portfolios/${portfolioId}/holdings/as-of?date=2026-09-21`,
                 headers,
             });
 
@@ -914,10 +914,43 @@ describe("Portfolio routes", () => {
         }
     });
 
+    it("accepts a historical holdings date without an exchange", async () => {
+        const emptyPortfolioId = Number(db.prepare(`
+            INSERT INTO portfolios (user_id, name) VALUES (1, ?)
+        `).run("Date-only Holdings Route").lastInsertRowid);
+        const response = await app.inject({
+            method: "GET",
+            url: `/api/portfolios/${emptyPortfolioId}/holdings/as-of?date=2026-09-24`,
+            headers: {
+                cookie: await authenticatedCookie(),
+            },
+        });
+
+        expect(response.statusCode).toBe(200);
+        expect(response.json()).toEqual({
+            portfolioId: emptyPortfolioId,
+            asOfDate: "2026-09-24",
+            holdings: [],
+        });
+    });
+
     it("rejects an invalid historical holdings date", async () => {
         const response = await app.inject({
             method: "GET",
-            url: `/api/portfolios/${portfolioId}/holdings/as-of?date=2026-02-31&exchange=NSE`,
+            url: `/api/portfolios/${portfolioId}/holdings/as-of?date=2026-02-31`,
+            headers: {
+                cookie: await authenticatedCookie(),
+            },
+        });
+
+        expect(response.statusCode).toBe(400);
+        expect(response.json()).toMatchObject({ error: "Invalid date" });
+    });
+
+    it("requires a historical holdings date", async () => {
+        const response = await app.inject({
+            method: "GET",
+            url: `/api/portfolios/${portfolioId}/holdings/as-of`,
             headers: {
                 cookie: await authenticatedCookie(),
             },
@@ -965,7 +998,7 @@ describe("Portfolio routes", () => {
     it("rejects unauthenticated access to historical portfolio holdings", async () => {
         const response = await app.inject({
             method: "GET",
-            url: "/api/portfolios/1/holdings/as-of?date=2026-09-23&exchange=NSE",
+            url: "/api/portfolios/1/holdings/as-of?date=2026-09-23",
         });
 
         expect(response.statusCode).toBe(401);
@@ -989,7 +1022,7 @@ describe("Portfolio routes", () => {
 
         const response = await app.inject({
             method: "GET",
-            url: `/api/portfolios/${otherPortfolioId}/holdings/as-of?date=2026-09-23&exchange=NSE`,
+            url: `/api/portfolios/${otherPortfolioId}/holdings/as-of?date=2026-09-23`,
             headers: {
                 cookie: await authenticatedCookie(1),
             },

@@ -182,7 +182,7 @@ export async function portfolioRoutes(
             const { id } = request.params as { id: string };
 
             const result =
-                PortfolioValuationQuerySchema.safeParse(
+                PortfolioHistoryQuerySchema.safeParse(
                     request.query
                 );
 

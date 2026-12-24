@@ -66,8 +66,8 @@ calendar date for current holdings and the requested date for historical
 holdings, formatted as `YYYY-MM-DD`. Current holding records contain
 `holding_id`, `security_id`, `security_name`, and `quantity`; historical
 records contain `security_id` and `quantity`. Empty results use an empty
-`holdings` array. The historical endpoint currently still requires an
-`exchange` query parameter; removing that requirement remains outstanding.
+`holdings` array. The historical endpoint requires a `date` query parameter
+but does not require `exchange`.
 
 Before implementing the Holdings page, document and test a stable backend response that provides, at minimum:
 - portfolio identity;
