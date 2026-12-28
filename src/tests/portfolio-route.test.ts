@@ -849,6 +849,83 @@ describe("Portfolio routes", () => {
         }
     });
 
+    it("reconciles future transactions when they become effective without changing historical reads", async () => {
+        const testPortfolioId = Number(db.prepare(`
+            INSERT INTO portfolios (user_id, name) VALUES (1, ?)
+        `).run("Future Holding Reconciliation").lastInsertRowid);
+        const testSecurityId = Number(db.prepare(`
+            INSERT INTO securities (name) VALUES (?)
+        `).run("Future Holding Security").lastInsertRowid);
+        const getStoredHoldings = () => db.prepare(`
+            SELECT id, quantity FROM holdings WHERE portfolio_id = ? AND security_id = ?
+        `).all(testPortfolioId, testSecurityId);
+        const getCurrentHoldings = async () => app.inject({
+            method: "GET",
+            url: `/api/portfolios/${testPortfolioId}/holdings`,
+            headers: { cookie: await authenticatedCookie() },
+        });
+
+        vi.useFakeTimers({ toFake: ["Date"] });
+        try {
+            vi.setSystemTime(new Date("2026-09-24T18:30:00.000Z"));
+            transactionService.create(testPortfolioId, testSecurityId, "BUY", 10, 100, "2026-09-26");
+            transactionService.createSplit(testPortfolioId, testSecurityId, 2, 1, "2026-09-27");
+            transactionService.create(testPortfolioId, testSecurityId, "SELL", 5, 100, "2026-09-28");
+            transactionService.create(testPortfolioId, testSecurityId, "SELL", 15, 100, "2026-09-29");
+            expect(getStoredHoldings()).toEqual([]);
+
+            const historical = await app.inject({
+                method: "GET",
+                url: `/api/portfolios/${testPortfolioId}/holdings/as-of?date=2026-09-26`,
+                headers: { cookie: await authenticatedCookie() },
+            });
+            expect(historical.statusCode).toBe(200);
+            expect(historical.json().holdings).toEqual([{ security_id: testSecurityId, quantity: 10 }]);
+            expect(getStoredHoldings()).toEqual([]);
+
+            const beforeEffectiveDate = await getCurrentHoldings();
+            expect(beforeEffectiveDate.statusCode).toBe(200);
+            expect(beforeEffectiveDate.json().holdings).toEqual([]);
+            expect(getStoredHoldings()).toEqual([]);
+
+            vi.setSystemTime(new Date("2026-09-25T18:30:00.000Z"));
+            const effective = await getCurrentHoldings();
+            expect(effective.statusCode).toBe(200);
+            expect(effective.json().holdings).toEqual([{
+                holding_id: expect.any(Number),
+                security_id: testSecurityId,
+                security_name: "Future Holding Security",
+                quantity: 10,
+            }]);
+            expect(getStoredHoldings()).toEqual([{ id: effective.json().holdings[0].holding_id, quantity: 10 }]);
+
+            const repeated = await getCurrentHoldings();
+            expect(repeated.statusCode).toBe(200);
+            expect(repeated.json()).toEqual(effective.json());
+            expect(getStoredHoldings()).toHaveLength(1);
+
+            vi.setSystemTime(new Date("2026-09-26T18:30:00.000Z"));
+            const afterSplit = await getCurrentHoldings();
+            expect(afterSplit.statusCode).toBe(200);
+            expect(afterSplit.json().holdings[0].quantity).toBe(20);
+            expect(getStoredHoldings()).toEqual([{ id: effective.json().holdings[0].holding_id, quantity: 20 }]);
+
+            vi.setSystemTime(new Date("2026-09-27T18:30:00.000Z"));
+            const afterSale = await getCurrentHoldings();
+            expect(afterSale.statusCode).toBe(200);
+            expect(afterSale.json().holdings[0].quantity).toBe(15);
+            expect(getStoredHoldings()).toEqual([{ id: effective.json().holdings[0].holding_id, quantity: 15 }]);
+
+            vi.setSystemTime(new Date("2026-09-28T18:30:00.000Z"));
+            const afterFullSale = await getCurrentHoldings();
+            expect(afterFullSale.statusCode).toBe(200);
+            expect(afterFullSale.json().holdings).toEqual([]);
+            expect(getStoredHoldings()).toEqual([{ id: effective.json().holdings[0].holding_id, quantity: 0 }]);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
     it("uses the response date for reconstruction even if IST midnight passes", async () => {
         vi.useFakeTimers({ toFake: ["Date"] });
         const getHoldings = portfolioService.getHoldings.bind(portfolioService);

@@ -84,4 +84,14 @@ export class HoldingRepository {
 
         return this.findById(id);
     }
+
+    setQuantity(id: number, quantity: number) {
+        this.db.prepare(`
+    UPDATE holdings
+    SET quantity = ?
+    WHERE id = ?
+    `).run(quantity, id);
+
+        return this.findById(id);
+    }
 }

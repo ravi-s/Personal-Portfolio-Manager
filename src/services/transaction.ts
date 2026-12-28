@@ -3,7 +3,19 @@ import { HoldingRepository } from "../repositories/holding.js";
 import { PortfolioRepository } from "../repositories/portfolio.js";
 import { SecurityRepository } from "../repositories/security.js";
 import { TransactionRepository } from "../repositories/transaction.js";
-import { previousDate } from "../utils/date.js";
+import { currentIstDate, previousDate } from "../utils/date.js";
+
+
+type LedgerTransaction = {
+    id: number;
+    security_id: number;
+    type: "BUY" | "SELL" | "SPLIT";
+    quantity: number;
+    transaction_date: string;
+    split_numerator: number | null;
+    split_denominator: number | null;
+    price: number;
+};
 
 /**
  * Coordinates transaction writes and reconstructs portfolio holdings from
@@ -24,13 +36,129 @@ export class TransactionService {
     }
 
     /**
-     * Creates a transaction and updates the corresponding holding atomically.
+     * Orders transactions chronologically for portfolio reconstruction.
      *
-     * BUY transactions increase an existing holding or create one when the
-     * investor does not currently own the security.
+     * Transactions are grouped by date, then split events are applied before
+     * trades on the same date. Within each group, insertion order is preserved
+     * by sorting transaction IDs in ascending order.
+     */
+    private orderTransactionsForReconstruction(
+        transactions: LedgerTransaction[]
+    ): LedgerTransaction[] {
+        const transactionsByDate = new Map<string, LedgerTransaction[]>();
+
+        for (const transaction of transactions) {
+            const dailyTransactions =
+                transactionsByDate.get(transaction.transaction_date) ?? [];
+
+            dailyTransactions.push(transaction);
+            transactionsByDate.set(
+                transaction.transaction_date,
+                dailyTransactions
+            );
+        }
+
+        const ordered: LedgerTransaction[] = [];
+
+        for (const date of [...transactionsByDate.keys()].sort()) {
+            const dailyTransactions = transactionsByDate.get(date)!;
+
+            const splits = dailyTransactions
+                .filter((transaction) => transaction.type === "SPLIT")
+                .sort((a, b) => a.id - b.id);
+
+            const trades = dailyTransactions
+                .filter((transaction) => transaction.type !== "SPLIT")
+                .sort((a, b) => a.id - b.id);
+
+            ordered.push(...splits, ...trades);
+        }
+
+        return ordered;
+    }
+
+    private replayLedger(
+        transactions: LedgerTransaction[],
+        holdingExists: boolean
+    ): { quantity: number; hasBuy: boolean } {
+        const quantityTolerance = 1e-9;
+        let quantity = 0;
+        let hasBuy = false;
+
+        for (const transaction of transactions) {
+            if (transaction.type === "BUY") {
+                quantity += transaction.quantity;
+                hasBuy = true;
+            } else if (transaction.type === "SELL") {
+                if (!holdingExists && !hasBuy) {
+                    throw new Error("Holding not found");
+                }
+                if (transaction.quantity > quantity + quantityTolerance) {
+                    throw new Error("Insufficient holding");
+                }
+                quantity = Math.max(0, quantity - transaction.quantity);
+            } else {
+                quantity *= transaction.split_numerator! / transaction.split_denominator!;
+            }
+        }
+
+        return { quantity, hasBuy };
+    }
+
+    /**
+     * Synchronizes the persisted holding for a portfolio/security pair with the
+     * ledger balance that is effective today.
      *
-     * SELL transactions require an existing holding and reject quantities
-     * greater than the available balance.
+     * Future-dated transactions are excluded. Existing holdings are updated even
+     * when their quantity is zero; holdings that do not yet exist are created only
+     * if the ledger contains a BUY that is effective today.
+     *
+     * @param portfolioId The portfolio that owns the holding.
+     * @param securityId The security represented by the holding.
+     * @param transactions Ledger transactions, ordered for reconstruction.
+     * @param holdingId The existing holding ID, or undefined if no holding exists.
+     */
+    private synchronizeHolding(
+        portfolioId: number,
+        securityId: number,
+        transactions: LedgerTransaction[],
+        holdingId: number | undefined
+    ): void {
+        const today = currentIstDate();
+        const currentTransactions = transactions.filter(
+            (transaction) => transaction.transaction_date <= today
+        );
+        const { quantity, hasBuy } = this.replayLedger(currentTransactions, holdingId !== undefined);
+
+        if (holdingId !== undefined) {
+            this.holdingRepository.setQuantity(holdingId, quantity);
+        } else if (hasBuy) {
+            this.holdingRepository.create(portfolioId, securityId, quantity);
+        }
+    }
+
+    /**
+     * Validates the complete ledger before synchronizing the holding as of today.
+     */
+    private reconcileHolding(portfolioId: number, securityId: number): void {
+        const transactions = (
+            this.transactionRepository.findByPortfolioId(portfolioId) as LedgerTransaction[]
+        ).filter((transaction) => transaction.security_id === securityId);
+        const orderedTransactions = this.orderTransactionsForReconstruction(transactions);
+        const holding = this.holdingRepository.findByPortfolioAndSecurity(portfolioId, securityId);
+        this.replayLedger(orderedTransactions, holding !== undefined);
+
+        this.synchronizeHolding(
+            portfolioId,
+            securityId,
+            orderedTransactions,
+            holding?.id
+        );
+    }
+
+    /**
+     * Creates a transaction and atomically reconciles the corresponding holding.
+     * Rejects transactions that would cause an oversell anywhere in the ledger.
      */
     create(
         portfolioId: number,
@@ -68,52 +196,14 @@ export class TransactionService {
                 transactionDate
             );
 
-            const holding =
-                this.holdingRepository.findByPortfolioAndSecurity(
-                    portfolioId,
-                    securityId
-                );
-
-            if (type === "BUY") {
-                if (holding) {
-                    this.holdingRepository.updateQuantity(
-                        holding.id,
-                        quantity
-                    );
-                } else {
-                    this.holdingRepository.create(
-                        portfolioId,
-                        securityId,
-                        quantity
-                    );
-                }
-            } else {
-                if (!holding) {
-                    throw new Error("Holding not found");
-                }
-
-                const QUANTITY_TOLERANCE = 1e-9;
-                if (quantity > holding.quantity + QUANTITY_TOLERANCE) {
-                    throw new Error("Insufficient holding");
-                }
-
-                const quantityToDeduct = Math.min(quantity, holding.quantity);
-                this.holdingRepository.updateQuantity(
-                    holding.id,
-                    -quantityToDeduct
-                );
-            }
-
+            this.reconcileHolding(portfolioId, securityId);
             return transaction;
         })();
     }
 
     /**
-     * Records a stock split as a historical event.
-     *
-     * The split does not directly modify the current holding. Historical
-     * reconstruction applies the split to the open position at its
-     * effective transaction date.
+     * Records a stock split and atomically reconciles the affected holding.
+     * The effective date determines which transactions the split affects.
      */
     createSplit(
         portfolioId: number,
@@ -144,13 +234,17 @@ export class TransactionService {
             throw new Error("Security not found");
         }
 
-        return this.transactionRepository.createSplit(
-            portfolioId,
-            securityId,
-            numerator,
-            denominator,
-            transactionDate
-        );
+        return this.db.transaction(() => {
+            const transaction = this.transactionRepository.createSplit(
+                portfolioId,
+                securityId,
+                numerator,
+                denominator,
+                transactionDate
+            );
+            this.reconcileHolding(portfolioId, securityId);
+            return transaction;
+        })();
     }
 
     /** Returns a transaction by ID, or `undefined` when no match exists. */
@@ -196,17 +290,12 @@ export class TransactionService {
                 portfolioId,
                 undefined,
                 date
-            );
+            ) as LedgerTransaction[];
 
         let quantity = 0;
 
-        for (const transaction of [...transactions].reverse() as Array<{
-            security_id: number;
-            type: "BUY" | "SELL";
-            quantity: number;
-            split_numerator: number;
-            split_denominator: number;
-        }>) {
+        for (const transaction of
+            this.orderTransactionsForReconstruction(transactions)) {
             if (transaction.security_id !== securityId) {
                 continue;
             }
@@ -271,8 +360,8 @@ export class TransactionService {
         );
     }
 
-    /** Returns securities with positive reconstructed quantities as of the date. */
-    findSecuritiesHeldAsOf(
+    /** Reconstructs security quantities, including closed positions, as of the date. */
+    findSecurityQuantitiesAsOf(
         portfolioId: number,
         date: string
     ) {
@@ -281,17 +370,12 @@ export class TransactionService {
                 portfolioId,
                 undefined,
                 date
-            ) as Array<{
-                security_id: number;
-                type: string;
-                quantity: number;
-                split_numerator: number | null;
-                split_denominator: number | null;
-            }>;
+            ) as LedgerTransaction[];
 
         const quantities = new Map<number, number>();
 
-        for (const transaction of [...transactions].reverse()) {
+        for (const transaction of
+            this.orderTransactionsForReconstruction(transactions)) {
             const currentQuantity =
                 quantities.get(transaction.security_id) ?? 0;
 
@@ -316,11 +400,16 @@ export class TransactionService {
         }
 
         return Array.from(quantities.entries())
-            .filter(([, quantity]) => quantity > 0)
             .map(([security_id, quantity]) => ({
                 security_id,
                 quantity,
             }));
+    }
+
+    /** Returns securities with positive reconstructed quantities as of the date. */
+    findSecuritiesHeldAsOf(portfolioId: number, date: string) {
+        return this.findSecurityQuantitiesAsOf(portfolioId, date)
+            .filter(({ quantity }) => quantity > 0);
     }
 
     /**
@@ -336,14 +425,7 @@ export class TransactionService {
                 portfolioId,
                 undefined,
                 date
-            ) as Array<{
-                security_id: number;
-                type: "BUY" | "SELL" | "SPLIT";
-                split_numerator: number | null;
-                split_denominator: number | null;
-                quantity: number;
-                price: number;
-            }>;
+            ) as LedgerTransaction[];
 
         const composition = new Map<
             number,
@@ -353,7 +435,8 @@ export class TransactionService {
             }
         >();
 
-        for (const transaction of [...transactions].reverse()) {
+        for (const transaction of
+            this.orderTransactionsForReconstruction(transactions)) {
             const current =
                 composition.get(transaction.security_id) ?? {
                     quantity: 0,

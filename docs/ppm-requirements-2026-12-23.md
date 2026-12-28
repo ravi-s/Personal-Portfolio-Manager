@@ -108,6 +108,15 @@ The December 23 source snapshot review identified the following points for valid
 
 These are source-review findings, not authorization to change code or schema without checking the current checked-in branch and tests.
 
+On transaction or split creation, the affected security's ledger is replayed
+chronologically, with same-day splits before trades. A write that causes an
+oversell at any point, including future dates, is rejected atomically. The
+persisted holding is reconciled to the balance as of the current IST date on
+each successful write to that security. Current-holdings requests also reconcile
+the portfolio, creating metadata for newly effective positive positions and
+updating closed positions to zero. Historical holdings requests remain read-only.
+There is no global backfill or background refresh.
+
 ## 6. Engineering and delivery guardrails
 
 - Continue workflow-driven vertical slices with agreed user workflow, API contract, domain rules, tests and end-to-end acceptance criteria.

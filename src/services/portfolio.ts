@@ -1,5 +1,6 @@
 
 import { PortfolioRepository } from "../repositories/portfolio.js";
+import { HoldingRepository } from "../repositories/holding.js";
 import { UserRepository } from "../repositories/user.js";
 
 import { TransactionService } from "./transaction.js";
@@ -52,13 +53,15 @@ type PortfolioValuationResult =
 export class PortfolioService {
     private readonly transactionService: TransactionService;
     private readonly portfolioRepository: PortfolioRepository;
+    private readonly holdingRepository: HoldingRepository;
     private readonly userRepository: UserRepository;
     private readonly securityRepository: SecurityRepository;
     private readonly priceResolver: PriceResolver;
 
-    constructor(db: Database.Database) {
+    constructor(private readonly db: Database.Database) {
         this.transactionService = new TransactionService(db);
         this.portfolioRepository = new PortfolioRepository(db);
+        this.holdingRepository = new HoldingRepository(db);
         this.userRepository = new UserRepository();
         this.securityRepository = new SecurityRepository(db);
         this.priceResolver = new PriceResolver(db);
@@ -86,25 +89,49 @@ export class PortfolioService {
         portfolioId: number,
         asOfDate: string = currentIstDate()
     ): ReturnType<PortfolioRepository["findHoldings"]> {
-        const quantities = new Map(
-            this.transactionService.findSecuritiesHeldAsOf(portfolioId, asOfDate)
-                .map(({ security_id, quantity }) => [security_id, quantity] as const)
-        );
-        const holdings: ReturnType<PortfolioRepository["findHoldings"]> = [];
-
-        for (const holding of this.portfolioRepository.findHoldings(portfolioId)) {
-            const quantity = quantities.get(holding.security_id);
-            if (quantity !== undefined) {
-                holdings.push({ ...holding, quantity });
-                quantities.delete(holding.security_id);
+        return this.db.transaction(() => {
+            const quantities = new Map(
+                this.transactionService.findSecurityQuantitiesAsOf(portfolioId, asOfDate)
+                    .map(({ security_id, quantity }) => [security_id, quantity] as const)
+            );
+            for (const quantity of quantities.values()) {
+                if (quantity < -1e-9) {
+                    throw new Error("Insufficient holding");
+                }
             }
-        }
 
-        if (quantities.size > 0) {
-            throw new Error(`Missing holding metadata for portfolio ${portfolioId}`);
-        }
+            const existing = this.portfolioRepository.findHoldings(portfolioId);
+            const existingIds = new Set(existing.map((holding) => holding.security_id));
+            for (const holding of existing) {
+                const quantity = Math.max(0, quantities.get(holding.security_id) ?? 0);
+                if (holding.quantity !== quantity) {
+                    this.holdingRepository.setQuantity(holding.holding_id, quantity);
+                }
+            }
+            for (const [securityId, quantity] of quantities) {
+                if (quantity > 0 && !existingIds.has(securityId)) {
+                    this.holdingRepository.create(portfolioId, securityId, quantity);
+                }
+            }
 
-        return holdings;
+            const positiveQuantities = new Map(
+                [...quantities].filter(([, quantity]) => quantity > 0)
+            );
+            const holdings: ReturnType<PortfolioRepository["findHoldings"]> = [];
+            for (const holding of this.portfolioRepository.findHoldings(portfolioId)) {
+                const quantity = positiveQuantities.get(holding.security_id);
+                if (quantity !== undefined) {
+                    holdings.push({ ...holding, quantity });
+                    positiveQuantities.delete(holding.security_id);
+                }
+            }
+
+            if (positiveQuantities.size > 0) {
+                throw new Error(`Missing holding metadata for portfolio ${portfolioId}`);
+            }
+
+            return holdings;
+        })();
     }
 
     getHoldingsAsOf(portfolioId: number, date: string) {

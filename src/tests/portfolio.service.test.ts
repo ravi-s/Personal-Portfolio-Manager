@@ -647,21 +647,42 @@ describe("PortfolioService", () => {
         const securityId = Number(testDb.prepare(`
             INSERT INTO securities (name) VALUES (?)
         `).run("Missing Holding Metadata Security").lastInsertRowid);
+        const existingSecurityId = Number(testDb.prepare(`
+            INSERT INTO securities (name) VALUES (?)
+        `).run("Existing Holding Metadata Security").lastInsertRowid);
 
-        new TransactionService(testDb).create(
+        const transactionService = new TransactionService(testDb);
+        transactionService.create(
             portfolioId, securityId, "BUY", 1, 100, "2026-09-21"
+        );
+        transactionService.create(
+            portfolioId, existingSecurityId, "BUY", 2, 100, "2026-09-21"
         );
         testDb.prepare(`
             DELETE FROM holdings WHERE portfolio_id = ? AND security_id = ?
         `).run(portfolioId, securityId);
+        testDb.prepare(`
+            UPDATE holdings SET quantity = 9 WHERE portfolio_id = ? AND security_id = ?
+        `).run(portfolioId, existingSecurityId);
+        testDb.exec(`
+            CREATE TEMP TRIGGER ignore_holding_insert
+            BEFORE INSERT ON holdings
+            BEGIN
+                SELECT RAISE(IGNORE);
+            END
+        `);
 
         vi.useFakeTimers();
         try {
             vi.setSystemTime(new Date("2026-09-22T00:00:00.000Z"));
             expect(() => portfolioService.getHoldings(portfolioId))
                 .toThrow(`Missing holding metadata for portfolio ${portfolioId}`);
+            expect(testDb.prepare(`
+                SELECT quantity FROM holdings WHERE portfolio_id = ? AND security_id = ?
+            `).get(portfolioId, existingSecurityId)).toEqual({ quantity: 9 });
         } finally {
             vi.useRealTimers();
+            testDb.exec("DROP TRIGGER ignore_holding_insert");
         }
     });
 
