@@ -718,8 +718,8 @@ describe("Portfolio routes", () => {
             INSERT INTO portfolios (user_id, name) VALUES (1, ?)
         `).run("Holdings Route Contract").lastInsertRowid);
         const activeSecurityId = Number(db.prepare(`
-            INSERT INTO securities (name) VALUES (?)
-        `).run("Active Route Security").lastInsertRowid);
+            INSERT INTO securities (name, isin) VALUES (?, ?)
+        `).run("Active Route Security", "INE000A01011").lastInsertRowid);
         const soldSecurityId = Number(db.prepare(`
             INSERT INTO securities (name) VALUES (?)
         `).run("Sold Route Security").lastInsertRowid);
@@ -763,12 +763,14 @@ describe("Portfolio routes", () => {
                         holding_id: activeHoldingId,
                         security_id: activeSecurityId,
                         security_name: "Active Route Security",
+                        isin: "INE000A01011",
                         quantity: 10,
                     },
                     {
                         holding_id: soldHoldingId,
                         security_id: soldSecurityId,
                         security_name: "Sold Route Security",
+                        isin: null,
                         quantity: 4,
                     },
                 ],
@@ -791,6 +793,7 @@ describe("Portfolio routes", () => {
                         holding_id: activeHoldingId,
                         security_id: activeSecurityId,
                         security_name: "Active Route Security",
+                        isin: "INE000A01011",
                         quantity: 20,
                     },
                 ],
@@ -895,6 +898,7 @@ describe("Portfolio routes", () => {
                 holding_id: expect.any(Number),
                 security_id: testSecurityId,
                 security_name: "Future Holding Security",
+                isin: null,
                 quantity: 10,
             }]);
             expect(getStoredHoldings()).toEqual([{ id: effective.json().holdings[0].holding_id, quantity: 10 }]);
@@ -952,6 +956,7 @@ describe("Portfolio routes", () => {
                     holding_id: expect.any(Number),
                     security_id: securityId,
                     security_name: "Test Security",
+                    isin: null,
                     quantity: 100,
                 }],
             });

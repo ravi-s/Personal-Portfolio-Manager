@@ -4,6 +4,7 @@ type PortfolioHolding = {
     holding_id: number;
     security_id: number;
     security_name: string;
+    isin: string | null;
     quantity: number;
 };
 
@@ -48,6 +49,7 @@ export class PortfolioRepository {
                     holdings.id AS holding_id,
                     securities.id AS security_id,
                     securities.name AS security_name,
+                    securities.isin AS isin,
                     holdings.quantity AS quantity
                 FROM holdings
                 JOIN securities

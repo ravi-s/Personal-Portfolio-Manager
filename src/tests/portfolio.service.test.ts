@@ -616,6 +616,7 @@ describe("PortfolioService", () => {
                     holding_id: expect.any(Number),
                     security_id: zSecurityId,
                     security_name: "Z Boundary Security",
+                    isin: null,
                     quantity: 10,
                 },
             ]);
@@ -626,12 +627,14 @@ describe("PortfolioService", () => {
                     holding_id: expect.any(Number),
                     security_id: aSecurityId,
                     security_name: "A Boundary Security",
+                    isin: null,
                     quantity: 5,
                 },
                 {
                     holding_id: expect.any(Number),
                     security_id: zSecurityId,
                     security_name: "Z Boundary Security",
+                    isin: null,
                     quantity: 13,
                 },
             ]);

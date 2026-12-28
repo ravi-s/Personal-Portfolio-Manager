@@ -45,6 +45,35 @@ export type PortfolioValuation =
         total_market_value: null;
     });
 
+export interface PortfolioHolding {
+    holding_id: number;
+    security_id: number;
+    security_name: string;
+    isin: string | null;
+    quantity: number;
+}
+
+export interface PortfolioHoldingsResponse {
+    portfolioId: number;
+    asOfDate: string;
+    holdings: PortfolioHolding[];
+}
+
+export interface CurrentHoldingPosition
+    extends PortfolioValuationPosition {
+    holding_id: number;
+    isin: string | null;
+}
+
+export interface CurrentPortfolioHoldings {
+    portfolio_id: number;
+    as_of_date: string;
+    exchange: string;
+    valuation_status: "COMPLETE" | "PARTIAL";
+    total_market_value: number | null;
+    known_market_value: number;
+    positions: CurrentHoldingPosition[];
+}
 /**
  * Retrieves the portfolios available to the authenticated user.
  *
@@ -101,4 +130,68 @@ export async function getPortfolioValuation(
         { method: "GET" },
         "Unable to retrieve portfolio valuation",
     );
+}
+
+/** Retrieves current holdings and their effective date. API errors propagate. */
+export async function getPortfolioHoldings(
+    portfolioId: number,
+): Promise<PortfolioHoldingsResponse> {
+    return apiRequest<PortfolioHoldingsResponse>(
+        `/api/portfolios/${portfolioId}/holdings`,
+        { method: "GET" },
+        "Unable to retrieve portfolio holdings",
+    );
+}
+
+/**
+ * Joins current holdings to their valuation on the holdings' effective date.
+ * Rejects inconsistent snapshots; partial valuations remain valid responses.
+ */
+export async function getCurrentPortfolioHoldings(
+    portfolioId: number,
+    exchange = "NSE",
+): Promise<CurrentPortfolioHoldings> {
+    const holdings = await getPortfolioHoldings(portfolioId);
+    if (holdings.portfolioId !== portfolioId) {
+        throw new Error("Holdings portfolio does not match the requested portfolio");
+    }
+
+    const valuation = await getPortfolioValuation(portfolioId, holdings.asOfDate, exchange);
+    if (valuation.portfolio_id !== holdings.portfolioId || valuation.date !== holdings.asOfDate) {
+        throw new Error("Holdings and valuation portfolio or date do not match");
+    }
+
+    const valuationBySecurity = new Map<number, PortfolioValuationPosition>();
+    for (const position of valuation.positions) {
+        if (valuationBySecurity.has(position.security_id)) {
+            throw new Error(`Duplicate valuation position for security ${position.security_id}`);
+        }
+        valuationBySecurity.set(position.security_id, position);
+    }
+
+    const positions = holdings.holdings.map((holding): CurrentHoldingPosition => {
+        const position = valuationBySecurity.get(holding.security_id);
+        if (!position) {
+            throw new Error(`Missing valuation position for security ${holding.security_id}`);
+        }
+        if (position.quantity !== holding.quantity) {
+            throw new Error(`Quantity mismatch for security ${holding.security_id}`);
+        }
+        valuationBySecurity.delete(holding.security_id);
+        return { ...position, holding_id: holding.holding_id, isin: holding.isin };
+    });
+
+    if (valuationBySecurity.size > 0) {
+        throw new Error("Valuation contains positions missing from holdings");
+    }
+
+    return {
+        portfolio_id: holdings.portfolioId,
+        as_of_date: holdings.asOfDate,
+        exchange: valuation.exchange,
+        valuation_status: valuation.valuation_status,
+        total_market_value: valuation.total_market_value,
+        known_market_value: valuation.known_market_value,
+        positions,
+    };
 }
