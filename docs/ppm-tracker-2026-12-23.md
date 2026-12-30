@@ -15,26 +15,26 @@ Milestone 1 remains a single Zerodha portfolio containing both equity/ETF and mu
 
 ### 2.1 Completed workstreams
 
-| Workstream | Status | Evidence / notes |
-|---|---|---|
-| Authentication and portfolio ownership | Complete baseline | Existing backend/frontend auth, session restoration, protected routes and ownership checks retained. |
-| UI-1 application shell | Complete | Four primary routes/views established; shared API client migration completed earlier. |
-| UI-2 Executive Cockpit | Complete and baselined | Empty portfolio state verified: valuation COMPLETE, total value ₹0 and no holdings. |
-| UI-5.1–5.5.3 Data Imports | Complete and baselined | Upload/stage, persisted batch discovery and persisted batch review delivered. |
-| UI-5.5.4 Apply Staged Import | Complete and baselined | Explicit confirmation, eligibility gating, in-flight protection, backend-confirmed result and refresh/recovery behavior implemented. |
-| UI-3.1 cleanup | Complete and merged to `main` on 2026-12-23 | Removed legacy HoldingService and standalone holding routes; retained HoldingRepository for transaction processing; added repository tests and migration 021 removing legacy test market data. |
-| MF historical import — portfolio 1 | Applied | Batch 1 APPLIED; 488 items linked to 488 transactions; all classified NEW; no conflicts/review-required rows in integrity result. |
-| MF reconciliation to 2026-11-16 statement | Complete | All 10 scheme closing unit balances match ledger to three decimals, zero difference. |
+| Workstream                                | Status                                      | Evidence / notes                                                                                                                                                                               |
+| ----------------------------------------- | ------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Authentication and portfolio ownership    | Complete baseline                           | Existing backend/frontend auth, session restoration, protected routes and ownership checks retained.                                                                                           |
+| UI-1 application shell                    | Complete                                    | Four primary routes/views established; shared API client migration completed earlier.                                                                                                          |
+| UI-2 Executive Cockpit                    | Complete and baselined                      | Empty portfolio state verified: valuation COMPLETE, total value ₹0 and no holdings.                                                                                                            |
+| UI-5.1–5.5.3 Data Imports                 | Complete and baselined                      | Upload/stage, persisted batch discovery and persisted batch review delivered.                                                                                                                  |
+| UI-5.5.4 Apply Staged Import              | Complete and baselined                      | Explicit confirmation, eligibility gating, in-flight protection, backend-confirmed result and refresh/recovery behavior implemented.                                                           |
+| UI-3.1 cleanup                            | Complete and merged to `main` on 2026-12-23 | Removed legacy HoldingService and standalone holding routes; retained HoldingRepository for transaction processing; added repository tests and migration 021 removing legacy test market data. |
+| MF historical import — portfolio 1        | Applied                                     | Batch 1 APPLIED; 488 items linked to 488 transactions; all classified NEW; no conflicts/review-required rows in integrity result.                                                              |
+| MF reconciliation to 2026-11-16 statement | Complete                                    | All 10 scheme closing unit balances match ledger to three decimals, zero difference.                                                                                                           |
 
 ### 2.2 Latest developer-reported verification
 
 Following UI-3.1 cleanup, the developer reported:
 
-| Check | Result |
-|---|---:|
+| Check              |                                 Result |
+| ------------------ | -------------------------------------: |
 | Backend regression | 33 test files passed; 385 tests passed |
-| `npx tsc --noEmit` | Passed |
-| `npm run build` | Passed |
+| `npx tsc --noEmit` |                                 Passed |
+| `npm run build`    |                                 Passed |
 
 These are user-reported results, not independently executed in this tracker update. Do not replace them with older baselines. Record new outputs only after the user runs the checks on the current branch.
 
@@ -90,6 +90,7 @@ The following is the recommended direction, but must be explicitly agreed before
 **Status:** Not started. Contract/design review in progress.
 
 Tasks:
+
 1. Inspect exact current `main` implementations of HoldingRepository, transaction repository/service, portfolio/valuation services, routes, migration history and tests.
 2. Document current versus as-of data paths and confirm transaction ordering, split handling, decimal precision and oversell protections.
 3. Agree the current/as-of holdings response contract, including security identity, asset type, quantity, price/NAV metadata and valuation status.
@@ -106,9 +107,10 @@ Tasks:
 **Status:** Not started; blocked on stable API contract.
 
 Tasks:
-1. Implement frontend service helper against the agreed contract using the shared `apiRequest` client.
-2. Build searchable/sortable holdings presentation.
-3. Add Equity / Mutual Funds / All filters over the same portfolio.
+
+1. Implement frontend service helper against the agreed contract using the shared `apiRequest` client. **Status:** Completed.
+2. Build searchable/sortable holdings presentation.**Status:** Completed.
+3. Add Equity / Mutual Funds / All filters over the same portfolio.**Status:** Completed.
 4. Display name, identity/classification, quantity, latest price/NAV, effective date, market value and allocation where available.
 5. Represent missing/stale valuation data and loading/empty/error/partial states.
 6. Provide a mobile layout that preserves essential financial information.
@@ -118,19 +120,19 @@ Tasks:
 
 ## 5. Later workstreams — status unchanged
 
-| Workstream | Status / sequencing |
-|---|---|
-| UI-4 Activity / Transactions | Planned after the holdings contract/presentation is stable, unless a dependency requires earlier work. |
-| UI-6 responsive/accessibility/E2E hardening | Continue incrementally; final cross-view verification after core views are complete. |
-| Historical equity/ETF import | Not started; separate adapter/staging/reconciliation slice after current holdings path. |
-| MF reconciliation after 2026-11-16 | Pending a later external statement; December 7 transaction coverage exists. |
-| WI-7.1 FIFO lots and realized/unrealized P&L | Foundations exist; independently validate remaining-lot semantics before exposing holding-level cost basis/P&L. |
-| WI-7.2 portfolio XIRR/performance validation | Pending validation of dated cash flows, terminal valuation and corporate-action treatment. Reuse existing implementation. |
-| WI-7.3 historical portfolio valuation series | Planned after reliable holdings and historical price/NAV semantics. |
-| WI-7.4 benchmark comparison | Deferred until benchmark and total-return methodology are defined. |
-| WI-7.5 tax/after-tax views | Deferred. |
-| MF X-Ray, thesis tagging, alerts, recommendations | Deferred future investment-intelligence work. |
-| Portfolio rename/delete/archive | Explicitly deferred; do not use portfolio cleanup as part of current work. |
+| Workstream                                        | Status / sequencing                                                                                                       |
+| ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| UI-4 Activity / Transactions                      | Planned after the holdings contract/presentation is stable, unless a dependency requires earlier work.                    |
+| UI-6 responsive/accessibility/E2E hardening       | Continue incrementally; final cross-view verification after core views are complete.                                      |
+| Historical equity/ETF import                      | Not started; separate adapter/staging/reconciliation slice after current holdings path.                                   |
+| MF reconciliation after 2026-11-16                | Pending a later external statement; December 7 transaction coverage exists.                                               |
+| WI-7.1 FIFO lots and realized/unrealized P&L      | Foundations exist; independently validate remaining-lot semantics before exposing holding-level cost basis/P&L.           |
+| WI-7.2 portfolio XIRR/performance validation      | Pending validation of dated cash flows, terminal valuation and corporate-action treatment. Reuse existing implementation. |
+| WI-7.3 historical portfolio valuation series      | Planned after reliable holdings and historical price/NAV semantics.                                                       |
+| WI-7.4 benchmark comparison                       | Deferred until benchmark and total-return methodology are defined.                                                        |
+| WI-7.5 tax/after-tax views                        | Deferred.                                                                                                                 |
+| MF X-Ray, thesis tagging, alerts, recommendations | Deferred future investment-intelligence work.                                                                             |
+| Portfolio rename/delete/archive                   | Explicitly deferred; do not use portfolio cleanup as part of current work.                                                |
 
 ## 6. Immediate next actions
 
@@ -153,5 +155,6 @@ Tasks:
 - Record exact test/build outputs and identify them as user-reported or freshly executed.
 
 ---
+
 **Checkpoint:** Day 56 complete; UI-3.1 cleanup complete and merged.  
 **Next active increment:** UI-3.2 — Agree and test current/as-of holdings contract and ledger reconstruction.
