@@ -355,6 +355,7 @@ describe("PortfolioService", () => {
         expect(result.total_market_value).toBe(265000);
         expect(result.known_market_value).toBe(265000);
         expect(result.valuation_status).toBe("COMPLETE");
+        expect(result.positions[0]?.isin).toBeNull();
     });
 
     it("uses the net quantity after a SELL transaction rather than the original buy quantity", () => {
@@ -380,6 +381,7 @@ describe("PortfolioService", () => {
         expect(result.known_market_value).toBe(0);
         expect(result.positions).toHaveLength(1);
         expect(result.positions[0]?.valuation_status).toBe("MISSING_PRICE");
+        expect(result.positions[0]?.isin).toBeNull();
         expect(result.positions[0]?.market_value).toBeNull();
     });
 
@@ -440,6 +442,7 @@ describe("PortfolioService", () => {
 
         expect(result.positions).toHaveLength(1);
         expect(result.positions[0]?.quantity).toBe(100);
+        expect(result.positions[0]?.isin).toBe("TESTMF0000001");
         expect(result.positions[0]?.price).toBe(102.50);
         expect(result.positions[0]?.price_effective_date)
             .toBe("2026-09-22");
@@ -473,7 +476,25 @@ describe("PortfolioService", () => {
         expect(result.total_market_value).toBeNull();
         expect(result.known_market_value).toBe(0);
         expect(result.positions[0]?.valuation_status).toBe("MISSING_NAV");
+        expect(result.positions[0]?.isin).toBe("TESTMF0000002");
         expect(result.positions[0]?.market_value).toBeNull();
+    });
+
+    it("returns a null ISIN when a held security is missing", () => {
+        const holdings = vi.spyOn(TransactionService.prototype, "findSecuritiesHeldAsOf")
+            .mockReturnValueOnce([{ security_id: 999999, quantity: 1 }]);
+
+        try {
+            const result = portfolioService.getPortfolioValuation(1, "2026-09-23", "NSE");
+
+            expect(result.positions[0]).toMatchObject({
+                security_id: 999999,
+                valuation_status: "MISSING_SECURITY",
+                isin: null,
+            });
+        } finally {
+            holdings.mockRestore();
+        }
     });
 
     it("does not present a known subtotal as total value when only some holdings are priced", () => {
@@ -487,6 +508,18 @@ describe("PortfolioService", () => {
         expect(result.total_market_value).toBeNull();
         expect(result.known_market_value).toBe(2650);
         expect(result.positions).toHaveLength(2);
+        expect(result.positions).toEqual(expect.arrayContaining([
+            expect.objectContaining({
+                security_name: "Reliance Industries Limited",
+                valuation_status: "VALUED",
+                isin: null,
+            }),
+            expect.objectContaining({
+                security_name: "Tata Consultancy Services Limited",
+                valuation_status: "MISSING_PRICE",
+                isin: null,
+            }),
+        ]));
     });
 
 

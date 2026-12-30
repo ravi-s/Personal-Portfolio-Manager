@@ -186,6 +186,7 @@ describe("Portfolio routes", () => {
                 {
                     security_id: securityId,
                     security_name: "Test Security",
+                    isin: null,
                     asset_type: "EQUITY",
                     listing_id: listingId,
                     quantity: 100,
@@ -222,6 +223,7 @@ describe("Portfolio routes", () => {
                 {
                     security_id: securityId,
                     security_name: "Test Security",
+                    isin: null,
                     asset_type: "EQUITY",
                     quantity: 100,
                     valuation_status: "MISSING_PRICE",
@@ -234,6 +236,36 @@ describe("Portfolio routes", () => {
             valuation_status: "PARTIAL",
             total_market_value: null,
         });
+    });
+
+    it("includes the security ISIN in priced and unpriced valuation positions", async () => {
+        const testPortfolioId = Number(db.prepare(`
+            INSERT INTO portfolios (user_id, name) VALUES (1, ?)
+        `).run("ISIN Valuation").lastInsertRowid);
+        const testSecurityId = Number(db.prepare(`
+            INSERT INTO securities (name, isin) VALUES (?, ?)
+        `).run("ISIN Valuation Security", "INE000A01012").lastInsertRowid);
+        db.prepare(`
+            INSERT INTO listings (security_id, exchange_id, symbol) VALUES (?, 1, ?)
+        `).run(testSecurityId, "ISIN-VALUATION");
+        transactionService.create(testPortfolioId, testSecurityId, "BUY", 1, 100, "2026-09-22");
+        marketPriceService.create("NSE", "ISIN-VALUATION", "2026-09-23", 110);
+
+        for (const [date, status] of [
+            ["2026-09-22", "MISSING_PRICE"],
+            ["2026-09-23", "VALUED"],
+        ]) {
+            const response = await app.inject({
+                method: "GET",
+                url: `/api/portfolios/${testPortfolioId}/valuation?date=${date}&exchange=NSE`,
+                headers: { cookie: await authenticatedCookie() },
+            });
+
+            expect(response.statusCode).toBe(200);
+            expect(response.json().positions).toEqual([
+                expect.objectContaining({ isin: "INE000A01012", valuation_status: status }),
+            ]);
+        }
     });
 
     it("returns zero valuation when the portfolio has no holdings on the requested date", async () => {
@@ -290,6 +322,7 @@ describe("Portfolio routes", () => {
                 {
                     security_id: securityId,
                     security_name: "Test Security",
+                    isin: null,
                     asset_type: "EQUITY",
                     listing_id: listingId,
                     quantity: 100,

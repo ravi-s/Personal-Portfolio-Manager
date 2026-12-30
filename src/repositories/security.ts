@@ -9,7 +9,7 @@ type SecurityRow = {
 type SecurityWithIsinRow = {
     id: number;
     name: string;
-    isin: string;
+    isin: string | null;
 };
 
 type SecurityListingRow = {

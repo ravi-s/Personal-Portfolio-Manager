@@ -37,6 +37,7 @@ const completeValuation: PortfolioValuation = {
         {
             security_id: 11,
             security_name: "Reliance Industries Limited",
+            isin: "INE002A01018",
             asset_type: "EQUITY",
             quantity: 100,
             valuation_status: "VALUED",
@@ -60,6 +61,7 @@ const partialValuation: PortfolioValuation = {
         {
             security_id: 12,
             security_name: "Tata Consultancy Services Limited",
+            isin: null,
             asset_type: "EQUITY",
             quantity: 10,
             valuation_status: "MISSING_PRICE",
@@ -218,6 +220,24 @@ describe("portfolio service", () => {
         expect(apiRequestMock.mock.calls.map(([url]) => url)).toEqual([
             "/api/portfolios/1/holdings",
             "/api/portfolios/1/valuation?date=2026-09-23&exchange=NSE",
+        ]);
+    });
+
+    it("preserves valuation ISINs when holdings ISINs differ", async () => {
+        const differingHoldings: PortfolioHoldingsResponse = {
+            ...holdings,
+            holdings: holdings.holdings.map((holding) => ({
+                ...holding,
+                isin: holding.security_id === 11 ? null : "INE000A01012",
+            })),
+        };
+        apiRequestMock.mockResolvedValueOnce(differingHoldings).mockResolvedValueOnce(combinedValuation);
+
+        const result = await getCurrentPortfolioHoldings(1);
+
+        expect(result.positions.map((position) => position.isin)).toEqual([
+            "INE002A01018",
+            null,
         ]);
     });
 

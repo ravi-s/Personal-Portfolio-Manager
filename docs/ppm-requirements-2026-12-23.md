@@ -69,6 +69,10 @@ records contain `security_id` and `quantity`. Empty results use an empty
 `holdings` array. The historical endpoint requires a `date` query parameter
 but does not require `exchange`.
 
+The valuation endpoint returns an `isin` field for every position, whether
+its price is resolved or missing. The field is `null` if the security or its
+ISIN is unavailable; ISIN availability does not affect valuation status.
+
 Before implementing the Holdings page, document and test a stable backend response that provides, at minimum:
 - portfolio identity;
 - security identity (preferably ISIN as the stable external identifier), instrument name and asset/instrument classification;

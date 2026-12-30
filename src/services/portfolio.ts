@@ -15,6 +15,7 @@ import type Database from "better-sqlite3";
 type PortfolioValuationPosition = {
     security_id: number;
     security_name: string | null;
+    isin: string | null;
     asset_type: "EQUITY" | "ETF" | "MUTUAL_FUND" | null;
     quantity: number;
     valuation_status:
@@ -145,7 +146,8 @@ export class PortfolioService {
     /**
      * Values holdings as of the requested date using prices from the exchange.
      * Positions without usable price data are returned with their status, and
-     * prevent reporting a complete portfolio total.
+     * prevent reporting a complete portfolio total. Each position includes the
+     * security's ISIN, or null when the security or its ISIN is unavailable.
      */
     getPortfolioValuation(
         portfolioId: number,
@@ -179,6 +181,7 @@ export class PortfolioService {
                     return {
                         security_id: holding.security_id,
                         security_name: security?.name ?? null,
+                        isin: security?.isin ?? null,
                         asset_type: assetType?.asset_type ?? null,
                         quantity: holding.quantity,
                         valuation_status: outcome.status,
@@ -194,6 +197,7 @@ export class PortfolioService {
                 return {
                     security_id: holding.security_id,
                     security_name: security?.name ?? null,
+                    isin: security?.isin ?? null,
                     asset_type: assetType?.asset_type ?? null,
                     quantity: holding.quantity,
                     valuation_status: "VALUED",

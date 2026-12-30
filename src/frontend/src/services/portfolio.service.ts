@@ -17,6 +17,7 @@ export type ValuationPositionStatus =
 export interface PortfolioValuationPosition {
     security_id: number;
     security_name: string | null;
+    isin: string | null;
     asset_type: "EQUITY" | "ETF" | "MUTUAL_FUND" | null;
     quantity: number;
     valuation_status: ValuationPositionStatus;
@@ -62,7 +63,6 @@ export interface PortfolioHoldingsResponse {
 export interface CurrentHoldingPosition
     extends PortfolioValuationPosition {
     holding_id: number;
-    isin: string | null;
 }
 
 export interface CurrentPortfolioHoldings {
@@ -146,6 +146,7 @@ export async function getPortfolioHoldings(
 /**
  * Joins current holdings to their valuation on the holdings' effective date.
  * Rejects inconsistent snapshots; partial valuations remain valid responses.
+ * Position ISINs come from the valuation response.
  */
 export async function getCurrentPortfolioHoldings(
     portfolioId: number,
@@ -178,7 +179,7 @@ export async function getCurrentPortfolioHoldings(
             throw new Error(`Quantity mismatch for security ${holding.security_id}`);
         }
         valuationBySecurity.delete(holding.security_id);
-        return { ...position, holding_id: holding.holding_id, isin: holding.isin };
+        return { ...position, holding_id: holding.holding_id };
     });
 
     if (valuationBySecurity.size > 0) {

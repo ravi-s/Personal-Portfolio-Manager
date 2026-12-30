@@ -36,6 +36,7 @@ const completeValuation: PortfolioValuation = {
 		{
 			security_id: 11,
 			security_name: "Reliance Industries",
+			isin: null,
 			asset_type: "EQUITY",
 			quantity: 100,
 			valuation_status: "VALUED",
@@ -46,6 +47,7 @@ const completeValuation: PortfolioValuation = {
 		{
 			security_id: 12,
 			security_name: "Nifty ETF",
+			isin: null,
 			asset_type: "ETF",
 			quantity: 100,
 			valuation_status: "VALUED",
@@ -56,6 +58,7 @@ const completeValuation: PortfolioValuation = {
 		{
 			security_id: 13,
 			security_name: "Equity Mutual Fund",
+			isin: null,
 			asset_type: "MUTUAL_FUND",
 			quantity: 1000,
 			valuation_status: "VALUED",
@@ -77,6 +80,7 @@ const partialValuation: PortfolioValuation = {
 		{
 			security_id: 11,
 			security_name: "Reliance Industries",
+			isin: null,
 			asset_type: "EQUITY",
 			quantity: 100,
 			valuation_status: "VALUED",
@@ -87,6 +91,7 @@ const partialValuation: PortfolioValuation = {
 		{
 			security_id: 12,
 			security_name: "Tata Consultancy Services",
+			isin: null,
 			asset_type: "EQUITY",
 			quantity: 10,
 			valuation_status: "MISSING_PRICE",
@@ -97,6 +102,7 @@ const partialValuation: PortfolioValuation = {
 		{
 			security_id: 13,
 			security_name: "Mutual Fund Scheme",
+			isin: null,
 			asset_type: "MUTUAL_FUND",
 			quantity: 100,
 			valuation_status: "MISSING_NAV",
