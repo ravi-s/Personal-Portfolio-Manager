@@ -6,6 +6,7 @@ import {
 	type Portfolio,
 	type PortfolioValuation,
 } from "../services/portfolio.service";
+import { formatCurrency, formatDate, formatStatus } from "../utils/valuation-format";
 
 function getLocalDate(): string {
 	const now = new Date();
@@ -14,32 +15,6 @@ function getLocalDate(): string {
 	const day = String(now.getDate()).padStart(2, "0");
 
 	return `${year}-${month}-${day}`;
-}
-
-/** Format a numeric value as Indian rupee currency. */
-function formatCurrency(value: number): string {
-	return `₹${new Intl.NumberFormat("en-IN", {
-		maximumFractionDigits: 2,
-	}).format(value)}`;
-}
-
-/** Format an ISO date for display in the dashboard. */
-function formatDate(value: string): string {
-	const [year, month, day] = value.split("-").map(Number);
-
-	return new Intl.DateTimeFormat("en-GB", {
-		day: "2-digit",
-		month: "short",
-		year: "numeric",
-	}).format(new Date(year, month - 1, day));
-}
-
-/** Convert an enum-style status into a human-readable label. */
-function formatStatus(status: string): string {
-	return status
-		.split("_")
-		.map((part) => part.charAt(0) + part.slice(1).toLowerCase())
-		.join(" ");
 }
 
 /** Display portfolio valuation and allocation data for the authenticated user. */
