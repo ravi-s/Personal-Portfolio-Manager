@@ -21,6 +21,10 @@ const quantityFormat = new Intl.NumberFormat("en-IN", {
   maximumFractionDigits: 6,
 });
 
+function formatAssetType(assetType: string | null): string {
+  return assetType === "ETF" ? "ETF" : assetType ? formatStatus(assetType) : "Unclassified";
+}
+
 function HoldingsPage() {
   const [portfolios, setPortfolios] = useState<Portfolio[] | null>(null);
   const [portfolioError, setPortfolioError] = useState<string | null>(null);
@@ -119,7 +123,7 @@ function HoldingsPage() {
           }
         }
 
-        let comparison = 0;
+        let comparison;
 
         if (sortField === "security_name") {
           const leftName = left.security_name ?? `Security #${left.security_id}`;
@@ -213,7 +217,7 @@ function HoldingsPage() {
               ) : (
                 <section
                   aria-labelledby="positions-heading"
-                  className="overflow-x-auto rounded-xl border border-slate-200 bg-white p-6 shadow-sm"
+                  className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm"
                 >
                   <h3 id="positions-heading" className="text-lg font-semibold text-slate-900">
                     Current holdings
@@ -287,50 +291,90 @@ function HoldingsPage() {
                       No holdings match your search and filters.
                     </p>
                   ) : (
-                    <table className="mt-4 w-full text-left text-sm">
-                      <thead>
-                        <tr className="border-b border-slate-200 text-slate-500">
-                          <th scope="col" className="p-2">Security</th>
-                          <th scope="col" className="p-2">Asset type</th>
-                          <th scope="col" className="p-2">Quantity</th>
-                          <th scope="col" className="p-2">Price / NAV</th>
-                          <th scope="col" className="p-2">Market value</th>
-                          <th scope="col" className="p-2">Status</th>
-                        </tr>
-                      </thead>
-                      <tbody>
+                    <>
+                      <ul role="list" aria-label="Mobile holdings" className="mt-4 space-y-3 lg:hidden">
                         {visiblePositions.map((position) => (
-                          <tr key={position.holding_id} className="border-b border-slate-100">
-                            <td className="p-2">
-                              <span className="block font-medium text-slate-900">
-                                {position.security_name ?? `Security #${position.security_id}`}
-                              </span>
-                              <span className="text-slate-500">{position.isin ?? "ISIN unavailable"}</span>
-                            </td>
-                            <td className="p-2">
-                              {position.asset_type === "ETF"
-                                ? "ETF"
-                                : position.asset_type
-                                  ? formatStatus(position.asset_type)
-                                  : "Unclassified"}
-                            </td>
-                            <td className="p-2">{quantityFormat.format(position.quantity)}</td>
-                            <td className="p-2">
-                              {position.price === null ? "Unavailable" : formatCurrency(position.price, 6)}
-                              {position.price_effective_date && (
-                                <span className="block text-xs text-slate-500">
-                                  Price date: {formatDate(position.price_effective_date)}
-                                </span>
-                              )}
-                            </td>
-                            <td className="p-2">
-                              {position.market_value === null ? "Unavailable" : formatCurrency(position.market_value)}
-                            </td>
-                            <td className="p-2">{formatStatus(position.valuation_status)}</td>
-                          </tr>
+                          <li key={position.holding_id} className="min-w-0 rounded-lg border border-slate-200 p-4">
+                            <h4 className="break-words font-semibold text-slate-900">
+                              {position.security_name ?? `Security #${position.security_id}`}
+                            </h4>
+                            <p className="mt-1 break-all text-sm text-slate-500">
+                              {position.isin ?? "ISIN unavailable"}
+                            </p>
+                            <dl className="mt-3 grid grid-cols-2 gap-x-3 gap-y-2 text-sm">
+                              <div className="col-span-2">
+                                <dt className="text-slate-500">Market value</dt>
+                                <dd className="break-words text-lg font-semibold text-slate-900">
+                                  {position.market_value === null ? "Unavailable" : formatCurrency(position.market_value)}
+                                </dd>
+                              </div>
+                              <div>
+                                <dt className="text-slate-500">Asset type</dt>
+                                <dd>{formatAssetType(position.asset_type)}</dd>
+                              </div>
+                              <div>
+                                <dt className="text-slate-500">Quantity</dt>
+                                <dd className="break-words">{quantityFormat.format(position.quantity)}</dd>
+                              </div>
+                              <div>
+                                <dt className="text-slate-500">Price / NAV</dt>
+                                <dd className="break-words">{position.price === null ? "Unavailable" : formatCurrency(position.price, 6)}</dd>
+                              </div>
+                              <div>
+                                <dt className="text-slate-500">Effective date</dt>
+                                <dd>
+                                  {position.price_effective_date ? formatDate(position.price_effective_date) : "Unavailable"}
+                                </dd>
+                              </div>
+                              <div>
+                                <dt className="text-slate-500">Status</dt>
+                                <dd>{formatStatus(position.valuation_status)}</dd>
+                              </div>
+                            </dl>
+                          </li>
                         ))}
-                      </tbody>
-                    </table>
+                      </ul>
+                      <div className="mt-4 hidden overflow-x-auto lg:block">
+                        <table className="w-full text-left text-sm">
+                          <thead>
+                            <tr className="border-b border-slate-200 text-slate-500">
+                              <th scope="col" className="p-2">Security</th>
+                              <th scope="col" className="p-2">Asset type</th>
+                              <th scope="col" className="p-2">Quantity</th>
+                              <th scope="col" className="p-2">Price / NAV</th>
+                              <th scope="col" className="p-2">Market value</th>
+                              <th scope="col" className="p-2">Status</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {visiblePositions.map((position) => (
+                              <tr key={position.holding_id} className="border-b border-slate-100">
+                                <td className="p-2">
+                                  <span className="block font-medium text-slate-900">
+                                    {position.security_name ?? `Security #${position.security_id}`}
+                                  </span>
+                                  <span className="text-slate-500">{position.isin ?? "ISIN unavailable"}</span>
+                                </td>
+                                <td className="p-2">{formatAssetType(position.asset_type)}</td>
+                                <td className="p-2">{quantityFormat.format(position.quantity)}</td>
+                                <td className="p-2">
+                                  {position.price === null ? "Unavailable" : formatCurrency(position.price, 6)}
+                                  {position.price_effective_date && (
+                                    <span className="block text-xs text-slate-500">
+                                      Price date: {formatDate(position.price_effective_date)}
+                                    </span>
+                                  )}
+                                </td>
+                                <td className="p-2">
+                                  {position.market_value === null ? "Unavailable" : formatCurrency(position.market_value)}
+                                </td>
+                                <td className="p-2">{formatStatus(position.valuation_status)}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </>
                   )}
                 </section>
               )}

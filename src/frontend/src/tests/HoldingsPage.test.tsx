@@ -102,7 +102,7 @@ describe("HoldingsPage", () => {
     async function renderHoldings() {
       const user = userEvent.setup();
       render(<HoldingsPage />);
-      await screen.findByText("Example Equity Limited");
+      await screen.findByRole("row", { name: /Example Equity Limited/i });
       return user;
     }
 
@@ -158,7 +158,7 @@ describe("HoldingsPage", () => {
       await user.type(screen.getByRole("searchbox", { name: /search holdings/i }), "inf123k");
 
       expectPositionOrder(["Example Mutual Fund"]);
-      expect(screen.getByText(/missing nav/i)).toBeInTheDocument();
+      expect(within(screen.getByRole("table")).getByText(/missing nav/i)).toBeInTheDocument();
     });
 
     it("combines search and asset type filters", async () => {
@@ -212,7 +212,7 @@ describe("HoldingsPage", () => {
 
       await user.click(screen.getByRole("button", { name: /sort direction/i }));
       expectPositionOrder(["Example Equity Limited", "Example Index ETF", "Example Mutual Fund"]);
-      expect(screen.getByText(/missing nav/i)).toBeInTheDocument();
+      expect(within(screen.getByRole("table")).getByText(/missing nav/i)).toBeInTheDocument();
     });
 
     it("shows a clear no-results message when search matches nothing", async () => {
@@ -255,13 +255,153 @@ describe("HoldingsPage", () => {
       const user = await renderHoldings();
 
       await user.selectOptions(screen.getByLabelText("Portfolio"), "2");
-      await screen.findByText("Retirement Index ETF");
+      await screen.findByRole("row", { name: /Retirement Index ETF/i });
       await user.type(screen.getByRole("searchbox", { name: /search holdings/i }), "inf999");
 
       expectPositionOrder(["Retirement Index ETF"]);
       expect(screen.queryByText("Example Index ETF")).not.toBeInTheDocument();
       expect(getCurrentPortfolioHoldings).toHaveBeenCalledTimes(2);
       expect(getCurrentPortfolioHoldings).toHaveBeenLastCalledWith(2);
+    });
+  });
+
+  describe("mobile holdings presentation", () => {
+    beforeEach(() => {
+      vi.mocked(getPortfolios).mockResolvedValue(portfolios);
+      vi.mocked(getCurrentPortfolioHoldings).mockResolvedValue(completeHoldings);
+    });
+
+    async function renderMobileHoldings() {
+      const user = userEvent.setup();
+      render(<HoldingsPage />);
+      const list = await screen.findByRole("list", { name: /mobile holdings/i });
+      return { user, list };
+    }
+
+    function expectCardOrder(list: HTMLElement, names: readonly string[]) {
+      const cards = within(list).getAllByRole("listitem");
+      expect(cards).toHaveLength(names.length);
+      names.forEach((name, index) => {
+        expect(within(cards[index]).getByRole("heading", { name })).toBeInTheDocument();
+      });
+    }
+
+    it("shows each position's essential fields in a mobile card", async () => {
+      vi.mocked(getCurrentPortfolioHoldings).mockResolvedValue({
+        ...completeHoldings,
+        positions: [
+          { ...completeHoldings.positions[0], quantity: 1.234567, price: 42.123456 },
+          ...completeHoldings.positions.slice(1),
+        ],
+      });
+      const { list } = await renderMobileHoldings();
+      const cards = within(list).getAllByRole("listitem");
+
+      expect(cards).toHaveLength(3);
+      const expected = [
+        ["Example Equity Limited", "INE002A01018", "Equity", "1.234567", "₹42.123456", "₹10,000"],
+        ["Example Index ETF", "INF000A01001", "ETF", "100", "₹50", "₹5,000"],
+        ["Example Mutual Fund", "INF123K01AB1", "Mutual Fund", "500", "₹230", "₹1,15,000"],
+      ];
+      expected.forEach(([name, isin, asset, quantity, price, value], index) => {
+        const card = within(cards[index]);
+        expect(card.getByRole("heading", { name })).toBeInTheDocument();
+        expect(card.getByText(isin)).toBeInTheDocument();
+        expect(card.getByText(asset)).toBeInTheDocument();
+        expect(card.getByText(quantity)).toBeInTheDocument();
+        expect(card.getByText(price)).toBeInTheDocument();
+        expect(card.getByText("Effective date").nextElementSibling).toHaveTextContent(/^29 Dec 2026$/);
+        const marketValue = card.getByText(value);
+        expect(marketValue).toBeInTheDocument();
+        expect(
+          marketValue.closest("strong, b, [class*='font-medium'], [class*='font-semibold'], [class*='font-bold']"),
+        ).not.toBeNull();
+        expect(card.getByText("Valued")).toBeInTheDocument();
+      });
+    });
+
+    it.each([
+      ["MISSING_PRICE", "Missing Price", 0, "Example Equity Limited"],
+      ["MISSING_NAV", "Missing Nav", 1, "Example Mutual Fund"],
+    ] as const)("identifies unavailable price and market value for %s", async (status, label, index, name) => {
+      vi.mocked(getCurrentPortfolioHoldings).mockResolvedValue({
+        ...partialHoldings,
+        positions: [{
+          ...completeHoldings.positions[index],
+          valuation_status: status,
+          price: null,
+          price_effective_date: null,
+          market_value: null,
+        }],
+      });
+      const { list } = await renderMobileHoldings();
+      const card = within(list).getByRole("listitem");
+
+      expect(within(card).getByRole("heading", { name })).toBeInTheDocument();
+      expect(card).toHaveTextContent(/price\s*\/\s*nav\s*:?\s*unavailable/i);
+      expect(card).toHaveTextContent(/market value\s*:?\s*unavailable/i);
+      expect(within(card).getByText("Effective date").nextElementSibling).toHaveTextContent(/^Unavailable$/);
+      expect(within(card).getByText(label)).toBeInTheDocument();
+      expect(within(card).queryByText("₹0")).not.toBeInTheDocument();
+    });
+
+    it.each([
+      ["inDeX", "Example Index ETF"],
+      ["inf123k", "Example Mutual Fund"],
+    ])("searches mobile cards by name or ISIN: %s", async (query, expectedName) => {
+      const { user, list } = await renderMobileHoldings();
+
+      await user.type(screen.getByRole("searchbox", { name: /search holdings/i }), query);
+
+      expectCardOrder(list, [expectedName]);
+    });
+
+    it("applies asset filters to mobile cards and restores all cards", async () => {
+      const { user, list } = await renderMobileHoldings();
+
+      await user.click(screen.getByRole("button", { name: /^equity$/i }));
+      expectCardOrder(list, ["Example Equity Limited", "Example Index ETF"]);
+
+      await user.click(screen.getByRole("button", { name: /^mutual funds$/i }));
+      expectCardOrder(list, ["Example Mutual Fund"]);
+
+      await user.click(screen.getByRole("button", { name: /^all$/i }));
+      expectCardOrder(list, ["Example Equity Limited", "Example Index ETF", "Example Mutual Fund"]);
+    });
+
+    it.each([
+      ["Security name", ["Example Equity Limited", "Example Index ETF", "Example Mutual Fund"], ["Example Mutual Fund", "Example Index ETF", "Example Equity Limited"]],
+      ["Quantity", ["Example Equity Limited", "Example Index ETF", "Example Mutual Fund"], ["Example Mutual Fund", "Example Index ETF", "Example Equity Limited"]],
+      ["Market value", ["Example Index ETF", "Example Equity Limited", "Example Mutual Fund"], ["Example Mutual Fund", "Example Equity Limited", "Example Index ETF"]],
+    ] as const)("sorts mobile cards by %s in both directions", async (field, ascending, descending) => {
+      const { user, list } = await renderMobileHoldings();
+
+      await user.selectOptions(screen.getByLabelText(/sort by/i), field);
+      expectCardOrder(list, ascending);
+      await user.click(screen.getByRole("button", { name: /sort direction/i }));
+      expectCardOrder(list, descending);
+    });
+
+    it("keeps a mobile card with missing market value last in both directions", async () => {
+      vi.mocked(getCurrentPortfolioHoldings).mockResolvedValue(partialHoldings);
+      const { user, list } = await renderMobileHoldings();
+
+      await user.selectOptions(screen.getByLabelText(/sort by/i), "Market value");
+      expectCardOrder(list, ["Example Index ETF", "Example Equity Limited", "Example Mutual Fund"]);
+      await user.click(screen.getByRole("button", { name: /sort direction/i }));
+      expectCardOrder(list, ["Example Equity Limited", "Example Index ETF", "Example Mutual Fund"]);
+    });
+
+    it("retains the detailed desktop table alongside the mobile cards", async () => {
+      await renderMobileHoldings();
+
+      const table = screen.getByRole("table");
+      expect(within(table).getAllByRole("columnheader").map((header) => header.textContent)).toEqual([
+        "Security", "Asset type", "Quantity", "Price / NAV", "Market value", "Status",
+      ]);
+      expect(within(table).getByRole("row", { name: /Example Equity Limited/i })).toBeInTheDocument();
+      expect(within(table).getByRole("row", { name: /Example Index ETF/i })).toBeInTheDocument();
+      expect(within(table).getByRole("row", { name: /Example Mutual Fund/i })).toBeInTheDocument();
     });
   });
 
@@ -302,16 +442,17 @@ describe("HoldingsPage", () => {
     render(<HoldingsPage />);
 
     expect(
-      await screen.findByText("Example Equity Limited"),
+      await screen.findByRole("row", { name: /Example Equity Limited/i }),
     ).toBeInTheDocument();
     expect(getCurrentPortfolioHoldings).toHaveBeenCalledWith(1);
     expect(screen.getByLabelText("Portfolio")).toHaveValue("1");
-    expect(screen.getByText("INE002A01018")).toBeInTheDocument();
-    expect(within(screen.getByRole("row", { name: /Example Equity Limited/i })).getByText("Equity")).toBeInTheDocument();
-    expect(screen.getByText("25")).toBeInTheDocument();
-    expect(screen.getByText("29 Dec 2026")).toBeInTheDocument();
+    const table = within(screen.getByRole("table"));
+    expect(table.getByText("INE002A01018")).toBeInTheDocument();
+    expect(within(table.getByRole("row", { name: /Example Equity Limited/i })).getByText("Equity")).toBeInTheDocument();
+    expect(table.getByText("25")).toBeInTheDocument();
+    expect(within(screen.getByRole("region", { name: /portfolio valuation summary/i })).getByText("29 Dec 2026")).toBeInTheDocument();
     expect(screen.getByText(/₹1,30,000/)).toBeInTheDocument();
-    expect(screen.getByText("Example Mutual Fund")).toBeInTheDocument();
+    expect(table.getByText("Example Mutual Fund")).toBeInTheDocument();
   });
 
   it("reloads holdings when the selected portfolio changes", async () => {
@@ -331,7 +472,7 @@ describe("HoldingsPage", () => {
 
     render(<HoldingsPage />);
 
-    await screen.findByText("Example Equity Limited");
+    await screen.findByRole("row", { name: /Example Equity Limited/i });
     await user.selectOptions(screen.getByLabelText("Portfolio"), "2");
 
     await waitFor(() => {
@@ -373,11 +514,11 @@ describe("HoldingsPage", () => {
 
     render(<HoldingsPage />);
 
-    expect(await screen.findByText("Example Mutual Fund")).toBeInTheDocument();
+    expect(await screen.findByRole("row", { name: /Example Mutual Fund/i })).toBeInTheDocument();
     expect(screen.getByText(/partial valuation/i)).toBeInTheDocument();
     expect(screen.getByText(/known market value/i)).toBeInTheDocument();
-    expect(screen.getByText(/missing nav/i)).toBeInTheDocument();
-    expect(screen.getByText("INF123K01AB1")).toBeInTheDocument();
+    expect(within(screen.getByRole("table")).getByText(/missing nav/i)).toBeInTheDocument();
+    expect(within(screen.getByRole("table")).getByText("INF123K01AB1")).toBeInTheDocument();
   });
 
   it("shows the loading state while the selected portfolio holdings are loading", async () => {
@@ -497,7 +638,7 @@ describe("HoldingsPage", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("First portfolio failed");
     await user.selectOptions(screen.getByLabelText("Portfolio"), "2");
 
-    expect(await screen.findByText("Example Equity Limited")).toBeInTheDocument();
+    expect(await screen.findByRole("row", { name: /Example Equity Limited/i })).toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 });
