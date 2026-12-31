@@ -64,34 +64,38 @@ export class TransactionRepository {
      * Results are ordered newest first, with IDs providing a stable tie-breaker.
      */
     findByPortfolioId(portfolioId: number, from?: string, to?: string) {
-        const conditions = ["portfolio_id = ?"];
+        const conditions = ["t.portfolio_id = ?"];
         const params: (number | string)[] = [portfolioId];
 
         if (from !== undefined) {
-            conditions.push("transaction_date >= ?");
+            conditions.push("t.transaction_date >= ?");
             params.push(from);
         }
 
         if (to !== undefined) {
-            conditions.push("transaction_date <= ?");
+            conditions.push("t.transaction_date <= ?");
             params.push(to);
         }
 
         return this.db
             .prepare(`
                 SELECT
-                    id,
-                    portfolio_id,
-                    security_id,
-                    type,
-                    quantity,
-                    price,
-                    split_numerator,
-                    split_denominator,
-                    transaction_date
-                FROM transactions
+                    t.id,
+                    t.portfolio_id,
+                    t.security_id,
+                    s.name AS security_name,
+                    s.isin AS isin,
+                    t.type,
+                    t.quantity,
+                    t.price,
+                    t.split_numerator,
+                    t.split_denominator,
+                    t.transaction_date
+                FROM transactions t
+                INNER JOIN securities s
+                    ON s.id = t.security_id
                 WHERE ${conditions.join(" AND ")}
-                ORDER BY transaction_date DESC, id DESC
+                ORDER BY t.transaction_date DESC, t.id DESC
             `)
             .all(...params);
     }

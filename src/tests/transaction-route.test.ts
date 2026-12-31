@@ -540,9 +540,93 @@ describe("Transaction routes", () => {
             expect.objectContaining({
                 portfolio_id: portfolioId,
                 security_id: securityId,
+                security_name: "Route Security",
+                isin: "INE000A01011",
                 type: "BUY",
                 quantity: 3,
                 price: 125,
+                transaction_date: "2026-09-28",
+            }),
+        ]);
+    });
+
+    it("returns transactions when the security ISIN is null", async () => {
+        const securityWithoutIsinId = Number(
+            db.prepare(`
+            INSERT INTO securities (name, isin)
+            VALUES (?, ?)
+        `).run("Security Without ISIN", null).lastInsertRowid
+        );
+
+        service.create(
+            portfolioId,
+            securityWithoutIsinId,
+            "BUY",
+            5,
+            200,
+            "2026-09-29"
+        );
+
+        const response = await injectAuthenticated({
+            method: "GET",
+            url: `/api/portfolios/${portfolioId}/transactions`,
+        });
+
+        expect(response.statusCode).toBe(200);
+
+        expect(response.json()).toEqual([
+            expect.objectContaining({
+                security_id: securityWithoutIsinId,
+                security_name: "Security Without ISIN",
+                isin: null,
+                type: "BUY",
+                quantity: 5,
+                price: 200,
+                transaction_date: "2026-09-29",
+            }),
+        ]);
+    });
+
+    it("returns security metadata and split ratio for SPLIT transactions", async () => {
+        service.create(
+            portfolioId,
+            securityId,
+            "BUY",
+            10,
+            100,
+            "2026-09-28"
+        );
+
+        service.createSplit(
+            portfolioId,
+            securityId,
+            2,
+            1,
+            "2026-09-29"
+        );
+
+        const response = await injectAuthenticated({
+            method: "GET",
+            url: `/api/portfolios/${portfolioId}/transactions`,
+        });
+
+        expect(response.statusCode).toBe(200);
+
+        expect(response.json()).toEqual([
+            expect.objectContaining({
+                portfolio_id: portfolioId,
+                security_id: securityId,
+                security_name: "Route Security",
+                isin: "INE000A01011",
+                type: "SPLIT",
+                quantity: null,
+                price: null,
+                split_numerator: 2,
+                split_denominator: 1,
+                transaction_date: "2026-09-29",
+            }),
+            expect.objectContaining({
+                type: "BUY",
                 transaction_date: "2026-09-28",
             }),
         ]);
@@ -681,6 +765,106 @@ describe("Transaction routes", () => {
             ])
         );
     });
+
+
+    it("filters portfolio transactions by date range and returns them in descending order", async () => {
+        // Before the from boundary: excluded.
+        service.create(
+            portfolioId,
+            securityId,
+            "BUY",
+            2,
+            90,
+            "2026-09-30"
+        );
+
+        // On the from boundary: included.
+        const fromBoundaryTransaction = service.create(
+            portfolioId,
+            securityId,
+            "BUY",
+            5,
+            100,
+            "2026-10-02"
+        ) as { id: number };
+
+        // Same date as the from boundary: included.
+        const sameDateTransaction = service.create(
+            portfolioId,
+            securityId,
+            "BUY",
+            6,
+            105,
+            "2026-10-02"
+        ) as { id: number };
+
+        // On the to boundary: included.
+        const toBoundaryTransaction = service.create(
+            portfolioId,
+            securityId,
+            "BUY",
+            7,
+            110,
+            "2026-10-05"
+        ) as { id: number };
+
+        // After the to boundary: excluded.
+        service.create(
+            portfolioId,
+            securityId,
+            "BUY",
+            8,
+            115,
+            "2026-10-06"
+        );
+
+        const response = await injectAuthenticated({
+            method: "GET",
+            url: `/api/portfolios/${portfolioId}/transactions?from=2026-10-02&to=2026-10-05`,
+        });
+
+        expect(response.statusCode).toBe(200);
+
+        const transactions = response.json();
+
+        expect(transactions).toHaveLength(3);
+
+        // Both date boundaries are inclusive.
+        expect(
+            transactions.map((transaction: { id: number }) => transaction.id)
+        ).toEqual([
+            toBoundaryTransaction.id,
+            sameDateTransaction.id,
+            fromBoundaryTransaction.id,
+        ]);
+
+        // Verify date DESC, then ID DESC ordering.
+        expect(
+            transactions.map(
+                (transaction: {
+                    transaction_date: string;
+                    quantity: number;
+                }) => ({
+                    transaction_date: transaction.transaction_date,
+                    quantity: transaction.quantity,
+                })
+            )
+        ).toEqual([
+            {
+                transaction_date: "2026-10-05",
+                quantity: 7,
+            },
+            {
+                transaction_date: "2026-10-02",
+                quantity: 6,
+            },
+            {
+                transaction_date: "2026-10-02",
+                quantity: 5,
+            },
+        ]);
+    });
+
 
     it("rejects an invalid security transaction date range", async () => {
         const response = await injectAuthenticated({
