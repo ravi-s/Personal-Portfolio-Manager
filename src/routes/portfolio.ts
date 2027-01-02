@@ -1,4 +1,5 @@
 import { type FastifyInstance } from "fastify";
+import type Database from "better-sqlite3";
 import { z } from "zod";
 import { PortfolioService } from "../services/portfolio.js";
 import db from "../db/database.ts";
@@ -35,6 +36,7 @@ const PortfolioValuationQuerySchema = z.object({
 type PortfolioRouteOptions = {
     portfolioService?: PortfolioService;
     priceResolutionDependencies?: PriceResolutionDependencies;
+    database?: Database.Database;
     transactionService?: TransactionService;
     performanceService?: PortfolioPerformanceService;
     investmentEventService?: InvestmentEventService;
@@ -45,6 +47,8 @@ export async function portfolioRoutes(
     app: FastifyInstance,
     options: PortfolioRouteOptions = {}
 ) {
+    const database = options.database ?? db;
+
     // The default service cannot be created without explicit freshness
     // dependencies, preventing production routes from silently skipping staleness checks.
     let portfolioService = options.portfolioService;
@@ -57,13 +61,13 @@ export async function portfolioRoutes(
             );
         }
         portfolioService = new PortfolioService(
-            db,
+            database,
             priceResolutionDependencies
         );
     }
 
     const transactionService =
-        options.transactionService ?? new TransactionService(db);
+        options.transactionService ?? new TransactionService(database);
 
     const performanceService =
         options.performanceService ?? new PortfolioPerformanceService();
@@ -71,7 +75,7 @@ export async function portfolioRoutes(
     const investmentEventService =
         options.investmentEventService ??
         new InvestmentEventService(
-            new InvestmentEventRepository(db),
+            new InvestmentEventRepository(database),
             transactionService,
             new DividendService(),
         );

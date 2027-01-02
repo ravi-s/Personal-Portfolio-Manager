@@ -11,7 +11,11 @@ import { runMigrations } from "../db/migration-runner.ts";
 import { PortfolioService } from "../services/portfolio.js";
 import { TransactionService } from "../services/transaction.ts";
 import { PortfolioPerformanceService } from "../services/portfolio-performance.js";
-import { NseEquityFreshnessPolicy } from "../services/price-resolver.js";
+import {
+    NseEquityFreshnessPolicy,
+    type PriceResolutionDependencies,
+    type TradingCalendar,
+} from "../services/price-resolver.js";
 import { WeekdayTradingCalendar } from "../services/weekday-trading-calendar.js";
 
 import cookie from "@fastify/cookie";
@@ -125,6 +129,80 @@ describe("Portfolio routes", () => {
     async function authenticatedCookie(userId = 1): Promise<string> {
         const session = sessionService.createSession(userId);
         return `session=${session.token}`;
+    }
+
+    function createFreshnessPortfolio(name: string): number {
+        const portfolioId = Number(db.prepare(`
+            INSERT INTO portfolios (user_id, name)
+            VALUES (1, ?)
+        `).run(name).lastInsertRowid);
+        const securityId = Number(db.prepare(`
+            INSERT INTO securities (name, asset_type)
+            VALUES (?, 'EQUITY')
+        `).run(`${name} security`).lastInsertRowid);
+        const symbol = `FRESHNESS_${portfolioId}`;
+
+        db.prepare(`
+            INSERT INTO listings (security_id, exchange_id, symbol)
+            VALUES (?, 1, ?)
+        `).run(securityId, symbol);
+        transactionService.create(
+            portfolioId,
+            securityId,
+            "BUY",
+            10,
+            100,
+            "2026-06-12"
+        );
+        marketPriceService.create(
+            "NSE",
+            symbol,
+            "2026-06-12",
+            125
+        );
+
+        return portfolioId;
+    }
+
+    function createJune2026Calendar(): TradingCalendar {
+        return {
+            latestTradingDayOnOrBefore(date) {
+                if (date >= "2026-06-15") {
+                    return "2026-06-15";
+                }
+                if (date >= "2026-06-12") {
+                    return "2026-06-12";
+                }
+                throw new Error(`No trading day found on or before ${date}`);
+            },
+        };
+    }
+
+    async function requestValuationWithoutPortfolioService(
+        name: string,
+        priceResolutionDependencies: PriceResolutionDependencies
+    ) {
+        const testPortfolioId = createFreshnessPortfolio(name);
+        const testApp = Fastify();
+
+        try {
+            await testApp.register(cookie);
+            await testApp.register(portfolioRoutes, {
+                database: db,
+                priceResolutionDependencies,
+                sessionService,
+            });
+
+            return await testApp.inject({
+                method: "GET",
+                url: `/api/portfolios/${testPortfolioId}/valuation?date=2026-06-15&exchange=NSE`,
+                headers: {
+                    cookie: await authenticatedCookie(),
+                },
+            });
+        } finally {
+            await testApp.close();
+        }
     }
 
     afterAll(async () => {
@@ -1409,6 +1487,78 @@ describe("Portfolio routes", () => {
                 name: "Second Owned Portfolio",
             },
         ]);
+    });
+
+    it("rejects registration when freshness dependencies are missing", async () => {
+        const app = Fastify();
+
+        try {
+            app.register(portfolioRoutes, {
+                database: db,
+                sessionService,
+            });
+            await expect(
+                app.ready(),
+            ).rejects.toThrow(
+                "Price resolution dependencies are required for portfolio routes",
+            );
+        } finally {
+            await app.close();
+        }
+    });
+
+    it("constructs its PortfolioService when freshness dependencies are supplied", async () => {
+        const response = await requestValuationWithoutPortfolioService(
+            "Plugin-owned service valuation",
+            {
+                equityFreshnessPolicy: new NseEquityFreshnessPolicy(),
+                tradingCalendar: createJune2026Calendar(),
+            }
+        );
+
+        expect(response.statusCode).toBe(200);
+        expect(response.json()).toMatchObject({
+            valuation_status: "PARTIAL",
+            total_market_value: null,
+            known_market_value: 1250,
+            positions: [
+                {
+                    valuation_status: "RESOLVED_STALE",
+                    price: 125,
+                    price_effective_date: "2026-06-12",
+                    market_value: 1250,
+                },
+            ],
+        });
+    });
+
+    it("applies the supplied freshness policy during plugin-owned valuation", async () => {
+        const tradingCalendar = createJune2026Calendar();
+        const policy = new NseEquityFreshnessPolicy();
+        const evaluate = vi.spyOn(policy, "evaluate");
+        const response = await requestValuationWithoutPortfolioService(
+            "Plugin freshness policy valuation",
+            {
+                equityFreshnessPolicy: policy,
+                tradingCalendar,
+            }
+        );
+
+        expect(evaluate).toHaveBeenCalledWith(
+            "2026-06-12",
+            "2026-06-15",
+            tradingCalendar
+        );
+        expect(response.statusCode).toBe(200);
+        expect(response.json()).toMatchObject({
+            positions: [
+                {
+                    valuation_status: "RESOLVED_STALE",
+                    price: 125,
+                    price_effective_date: "2026-06-12",
+                },
+            ],
+        });
     });
 
 });
