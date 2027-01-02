@@ -5,6 +5,9 @@ import { PortfolioService } from "../services/portfolio.js";
 import { TransactionService } from "../services/transaction.js";
 import { MarketPriceService } from "../services/market-price.js";
 import { MutualFundNavRepository } from "../repositories/mutual-fund-nav.repository.js";
+import { NseEquityFreshnessPolicy } from "../services/price-resolver.js";
+import { WeekdayTradingCalendar } from "../services/weekday-trading-calendar.js";
+import { PriceResolver } from "../services/price-resolver.js";
 
 describe("PortfolioService", () => {
     let testDb: Database.Database;
@@ -338,7 +341,10 @@ describe("PortfolioService", () => {
             500
         );
 
-        portfolioService = new PortfolioService(testDb);
+        portfolioService = new PortfolioService(testDb, {
+            equityFreshnessPolicy: new NseEquityFreshnessPolicy(),
+            tradingCalendar: new WeekdayTradingCalendar(),
+        });
     });
 
     afterAll(() => {
@@ -356,6 +362,46 @@ describe("PortfolioService", () => {
         expect(result.known_market_value).toBe(265000);
         expect(result.valuation_status).toBe("COMPLETE");
         expect(result.positions[0]?.isin).toBeNull();
+    });
+
+    it("returns a partial valuation when an equity price is stale but usable", () => {
+        const resolveWithStatus = vi
+            .spyOn(PriceResolver.prototype, "resolveWithStatus")
+            .mockReturnValueOnce({
+                status: "RESOLVED_STALE",
+                price: {
+                    securityId: 1,
+                    value: 2650,
+                    effectiveDate: "2026-09-22",
+                    listingId: 1,
+                    ageInCalendarDays: 1,
+                },
+            });
+
+        try {
+            const result = portfolioService.getPortfolioValuation(
+                1,
+                "2026-09-23",
+                "NSE"
+            );
+
+            expect(result.valuation_status).toBe("PARTIAL");
+            expect(result.total_market_value).toBeNull();
+
+            expect(result.known_market_value).toBe(265000);
+
+            expect(result.positions).toHaveLength(1);
+            expect(result.positions[0]).toMatchObject({
+                security_name: "Reliance Industries Limited",
+                quantity: 100,
+                valuation_status: "RESOLVED_STALE",
+                price: 2650,
+                price_effective_date: "2026-09-22",
+                market_value: 265000,
+            });
+        } finally {
+            resolveWithStatus.mockRestore();
+        }
     });
 
     it("uses the net quantity after a SELL transaction rather than the original buy quantity", () => {
@@ -419,7 +465,7 @@ describe("PortfolioService", () => {
         expect(result.total_market_value).toBe(30 * 500);
     });
 
-    it("uses the latest available market price on or before the valuation date", () => {
+    it("marks an older market price stale when the expected session price is missing", () => {
         const result = portfolioService.getPortfolioValuation(
             1,
             "2026-09-24",
@@ -430,7 +476,11 @@ describe("PortfolioService", () => {
         expect(result.positions[0]?.close_price).toBe(2650);
         expect(result.positions[0]?.price_effective_date)
             .toBe("2026-09-23");
-        expect(result.total_market_value).toBe(265000);
+        expect(result.positions[0]?.valuation_status).toBe("RESOLVED_STALE");
+        expect(result.positions[0]?.market_value).toBe(265000);
+        expect(result.known_market_value).toBe(265000);
+        expect(result.valuation_status).toBe("PARTIAL");
+        expect(result.total_market_value).toBeNull();
     });
 
     it("values mutual fund holdings using NAV without requiring an exchange listing", () => {

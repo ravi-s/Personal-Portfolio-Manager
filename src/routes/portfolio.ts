@@ -14,6 +14,7 @@ import { DividendService } from "../services/dividend.js";
 
 import { SessionService } from "../services/session.js";
 import { authenticationGuard } from "./authentication-guard.js";
+import type { PriceResolutionDependencies } from "../services/price-resolver.js";
 
 // Validate client-supplied portfolio fields before calling the service.
 // Ownership is always taken from the authenticated session, not this payload.
@@ -33,6 +34,7 @@ const PortfolioValuationQuerySchema = z.object({
 
 type PortfolioRouteOptions = {
     portfolioService?: PortfolioService;
+    priceResolutionDependencies?: PriceResolutionDependencies;
     transactionService?: TransactionService;
     performanceService?: PortfolioPerformanceService;
     investmentEventService?: InvestmentEventService;
@@ -43,10 +45,22 @@ export async function portfolioRoutes(
     app: FastifyInstance,
     options: PortfolioRouteOptions = {}
 ) {
-    // Allow services to be injected (for example, in tests) while providing
-    // the standard database-backed implementations for normal application use.
-    const portfolioService =
-        options.portfolioService ?? new PortfolioService(db);
+    // The default service cannot be created without explicit freshness
+    // dependencies, preventing production routes from silently skipping staleness checks.
+    let portfolioService = options.portfolioService;
+    if (!portfolioService) {
+        const priceResolutionDependencies =
+            options.priceResolutionDependencies;
+        if (!priceResolutionDependencies) {
+            throw new Error(
+                "Price resolution dependencies are required for portfolio routes"
+            );
+        }
+        portfolioService = new PortfolioService(
+            db,
+            priceResolutionDependencies
+        );
+    }
 
     const transactionService =
         options.transactionService ?? new TransactionService(db);

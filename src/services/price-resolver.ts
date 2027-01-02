@@ -18,25 +18,79 @@ export type ResolvedPrice = {
     value: number;
     effectiveDate: string;
     listingId?: number;
+    ageInCalendarDays: number;
 };
 
 export type PriceResolutionOutcome =
     | { status: "RESOLVED"; price: ResolvedPrice }
+    | { status: "RESOLVED_STALE"; price: ResolvedPrice }
     | { status: "MISSING_SECURITY" }
     | { status: "MISSING_LISTING" }
     | { status: "MISSING_PRICE" }
     | { status: "MISSING_NAV" };
+
+
+export interface TradingCalendar {
+    latestTradingDayOnOrBefore(date: string): string;
+}
+export interface EquityFreshnessPolicy {
+    evaluate(
+        priceDate: string,
+        valuationDate: string,
+        calendar: TradingCalendar
+    ): "FRESH" | "STALE";
+}
+
+/** Compares equity prices with the latest expected exchange session. */
+export class NseEquityFreshnessPolicy
+    implements EquityFreshnessPolicy {
+
+    evaluate(
+        priceDate: string,
+        valuationDate: string,
+        calendar: TradingCalendar
+    ): "FRESH" | "STALE" {
+        const expectedDate =
+            calendar.latestTradingDayOnOrBefore(valuationDate);
+
+        return priceDate >= expectedDate
+            ? "FRESH"
+            : "STALE";
+    }
+}
+
+export interface PriceResolutionDependencies {
+    equityFreshnessPolicy: EquityFreshnessPolicy;
+    tradingCalendar: TradingCalendar;
+}
+
+// UTC midnight avoids daylight-saving transitions changing a calendar-day age.
+function calendarDaysBetween(
+    earlierDate: string,
+    laterDate: string
+): number {
+    const millisecondsPerDay = 24 * 60 * 60 * 1000;
+    const earlier = Date.parse(`${earlierDate}T00:00:00.000Z`);
+    const later = Date.parse(`${laterDate}T00:00:00.000Z`);
+
+    return Math.floor((later - earlier) / millisecondsPerDay);
+}
 
 /** Resolves historical prices using the data source appropriate to each asset type. */
 export class PriceResolver {
     private readonly securityRepository: SecurityRepository;
     private readonly marketPriceRepository: MarketPriceRepository;
     private readonly navRepository: MutualFundNavRepository;
+    private readonly dependencies: PriceResolutionDependencies;
 
-    constructor(db: Database.Database) {
+    constructor(
+        db: Database.Database,
+        dependencies: PriceResolutionDependencies
+    ) {
         this.securityRepository = new SecurityRepository(db);
         this.marketPriceRepository = new MarketPriceRepository(db);
         this.navRepository = new MutualFundNavRepository(db);
+        this.dependencies = dependencies;
     }
 
     /**
@@ -46,7 +100,10 @@ export class PriceResolver {
     resolve(request: PriceResolutionRequest): ResolvedPrice | undefined {
         const outcome = this.resolveWithStatus(request);
 
-        if (outcome.status === "RESOLVED") {
+        if (
+            outcome.status === "RESOLVED" ||
+            outcome.status === "RESOLVED_STALE"
+        ) {
             return outcome.price;
         }
 
@@ -63,9 +120,32 @@ export class PriceResolver {
      * Resolves the latest price on or before the requested valuation date,
      * returning an explicit outcome when market data is unavailable.
      */
+    resolveWithStatus(request: PriceResolutionRequest): PriceResolutionOutcome;
     resolveWithStatus(
-        request: PriceResolutionRequest
+        securityId: number,
+        exchangeCode: string,
+        valuationDate: string
+    ): PriceResolutionOutcome;
+    resolveWithStatus(
+        requestOrSecurityId: PriceResolutionRequest | number,
+        exchangeCode?: string,
+        valuationDate?: string
     ): PriceResolutionOutcome {
+        // Keep object requests used by existing callers while supporting the
+        // positional form used by the refactored resolver API.
+        const request: PriceResolutionRequest =
+            typeof requestOrSecurityId === "number"
+                ? {
+                    securityId: requestOrSecurityId,
+                    ...(exchangeCode !== undefined && { exchangeCode }),
+                    valuationDate: valuationDate ?? "",
+                }
+                : requestOrSecurityId;
+
+        if (!request.valuationDate) {
+            throw new Error("valuationDate is required for price resolution");
+        }
+
         const security = this.securityRepository.findAssetTypeById(
             request.securityId
         );
@@ -76,8 +156,10 @@ export class PriceResolver {
 
         switch (security.asset_type) {
             case "EQUITY":
+                return this.resolveMarketPrice(request, true);
+
             case "ETF":
-                return this.resolveMarketPrice(request);
+                return this.resolveMarketPrice(request, true);
 
             case "MUTUAL_FUND":
                 return this.resolveNav(request);
@@ -86,7 +168,8 @@ export class PriceResolver {
 
     /** Resolves an equity or ETF price through its listing on the requested exchange. */
     private resolveMarketPrice(
-        request: PriceResolutionRequest
+        request: PriceResolutionRequest,
+        assessFreshness: boolean
     ): PriceResolutionOutcome {
         const exchangeCode = request.exchangeCode;
 
@@ -115,15 +198,29 @@ export class PriceResolver {
             return { status: "MISSING_PRICE" };
         }
 
-        return {
-            status: "RESOLVED",
-            price: {
-                securityId: request.securityId,
-                value: price.close_price,
-                effectiveDate: price.price_date,
-                listingId: listing.listing_id,
-            },
+        const resolvedPrice: ResolvedPrice = {
+            securityId: request.securityId,
+            value: price.close_price,
+            effectiveDate: price.price_date,
+            listingId: listing.listing_id,
+            ageInCalendarDays: calendarDaysBetween(
+                price.price_date,
+                request.valuationDate
+            ),
         };
+
+        // A missing latest session does not make an older price unavailable;
+        // it remains usable but is explicitly marked stale for callers.
+        const isStale = assessFreshness &&
+            this.dependencies.equityFreshnessPolicy.evaluate(
+                price.price_date,
+                request.valuationDate,
+                this.dependencies.tradingCalendar
+            ) === "STALE";
+
+        return isStale
+            ? { status: "RESOLVED_STALE", price: resolvedPrice }
+            : { status: "RESOLVED", price: resolvedPrice };
     }
 
     /** Resolves a mutual fund's NAV on or before the requested valuation date. */
@@ -145,6 +242,10 @@ export class PriceResolver {
                 securityId: request.securityId,
                 value: nav.nav,
                 effectiveDate: nav.nav_date,
+                ageInCalendarDays: calendarDaysBetween(
+                    nav.nav_date,
+                    request.valuationDate
+                ),
             },
         };
     }

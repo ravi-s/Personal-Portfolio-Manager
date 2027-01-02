@@ -25,6 +25,8 @@ import { AuthenticationService } from "./services/authentication.js";
 import { SessionService } from "./services/session.js";
 import { UserService } from "./services/user.ts";
 import { TransactionImportService } from "./services/transaction-import-service.ts";
+import { NseEquityFreshnessPolicy } from "./services/price-resolver.js";
+import { WeekdayTradingCalendar } from "./services/weekday-trading-calendar.js";
 
 const app = Fastify({
     logger: true,
@@ -55,6 +57,10 @@ await app.register(userRoutes, {
 });
 await app.register(portfolioRoutes, {
     sessionService,
+    priceResolutionDependencies: {
+        equityFreshnessPolicy: new NseEquityFreshnessPolicy(),
+        tradingCalendar: new WeekdayTradingCalendar(),
+    },
 });
 await app.register(transactionRoutes, {
     service: new TransactionService(db),

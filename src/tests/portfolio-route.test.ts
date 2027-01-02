@@ -11,6 +11,8 @@ import { runMigrations } from "../db/migration-runner.ts";
 import { PortfolioService } from "../services/portfolio.js";
 import { TransactionService } from "../services/transaction.ts";
 import { PortfolioPerformanceService } from "../services/portfolio-performance.js";
+import { NseEquityFreshnessPolicy } from "../services/price-resolver.js";
+import { WeekdayTradingCalendar } from "../services/weekday-trading-calendar.js";
 
 import cookie from "@fastify/cookie";
 import { SessionService } from "../services/session.js";
@@ -94,7 +96,10 @@ describe("Portfolio routes", () => {
             2650
         );
 
-        portfolioService = new PortfolioService(db);
+        portfolioService = new PortfolioService(db, {
+            equityFreshnessPolicy: new NseEquityFreshnessPolicy(),
+            tradingCalendar: new WeekdayTradingCalendar(),
+        });
 
         const investmentEventService = new InvestmentEventService(
             new InvestmentEventRepository(db),

@@ -12,7 +12,11 @@ import {
 import { runMigrations } from "../db/migration-runner.js";
 import { MarketPriceRepository } from "../repositories/market-price.js";
 import { MutualFundNavRepository } from "../repositories/mutual-fund-nav.repository.js";
-import { PriceResolver } from "../services/price-resolver.js";
+import {
+    NseEquityFreshnessPolicy,
+    PriceResolver,
+} from "../services/price-resolver.js";
+import type { TradingCalendar } from "../services/price-resolver.js";
 
 describe("PriceResolver", () => {
     let testDb: Database.Database;
@@ -59,6 +63,47 @@ describe("PriceResolver", () => {
         return Number(result.lastInsertRowid);
     }
 
+    const tradingDays = new Set([
+        "2026-06-11", // Thursday
+        "2026-06-12", // Friday
+        "2026-06-15", // Monday
+        "2026-06-17", // Wednesday
+        "2026-06-18", // Thursday
+    ]);
+
+    const calendar: TradingCalendar = {
+        /* isTradingDay(date) {
+            return tradingDays.has(date);
+        }, */
+
+        /* previousTradingDay(date) {
+            const earlierDays = [...tradingDays]
+                .filter(day => day < date)
+                .sort();
+
+            const previous = earlierDays.at(-1);
+
+            if (!previous) {
+                throw new Error(`No previous trading day found for ${date}`);
+            }
+
+            return previous;
+        }, */
+
+        latestTradingDayOnOrBefore(date) {
+            const eligibleDays = [...tradingDays]
+                .filter(day => day <= date)
+                .sort();
+
+            const latest = eligibleDays.at(-1);
+
+            if (!latest) {
+                throw new Error(`No trading day found on or before ${date}`);
+            }
+
+            return latest;
+        },
+    };
     beforeAll(() => {
         testDb = new Database(":memory:");
         testDb.pragma("foreign_keys = ON");
@@ -120,7 +165,10 @@ describe("PriceResolver", () => {
 
         marketPriceRepository = new MarketPriceRepository(testDb);
         navRepository = new MutualFundNavRepository(testDb);
-        resolver = new PriceResolver(testDb);
+        resolver = new PriceResolver(testDb, {
+            equityFreshnessPolicy: new NseEquityFreshnessPolicy(),
+            tradingCalendar: calendar,
+        });
     });
 
     afterAll(() => {
@@ -215,6 +263,65 @@ describe("PriceResolver", () => {
             });
 
             expect(result).toBeUndefined();
+        });
+
+        it("treats Friday's price as fresh for Saturday valuation", async () => {
+            const priceDate = "2026-06-12"; // Friday
+            const valuationDate = "2026-06-13"; // Saturday
+
+            marketPriceRepository.create(equityListingId, priceDate, 100);
+
+            const result = await resolver.resolveWithStatus(
+                equitySecurityId,
+                "NSE",
+                valuationDate
+            );
+
+            expect(result.status).toBe("RESOLVED");
+            if (result.status !== "RESOLVED") {
+                return;
+            }
+            expect(result.price.effectiveDate).toBe(priceDate);
+            expect(result.price.ageInCalendarDays).toBe(1);
+        });
+
+        it("treats the previous session's price as fresh on an exchange holiday", async () => {
+            const priceDate = "2026-06-15"; // Monday
+            const valuationDate = "2026-06-16"; // Tuesday - holiday
+
+            marketPriceRepository.create(equityListingId, priceDate, 100);
+
+            const result = await resolver.resolveWithStatus(
+                equitySecurityId,
+                "NSE",
+                valuationDate
+            );
+
+            expect(result.status).toBe("RESOLVED");
+            if (result.status !== "RESOLVED") {
+                return;
+            }
+            expect(result.price.effectiveDate).toBe(priceDate);
+            expect(result.price.ageInCalendarDays).toBe(1);
+        });
+        it("treats an older price as stale when the latest expected session is missing", async () => {
+            const priceDate = "2026-06-12"; // Friday
+            const valuationDate = "2026-06-15"; // Monday - trading session
+
+            marketPriceRepository.create(equityListingId, priceDate, 100);
+
+            const result = await resolver.resolveWithStatus(
+                equitySecurityId,
+                "NSE",
+                valuationDate
+            );
+
+            expect(result.status).toBe("RESOLVED_STALE");
+            if (result.status !== "RESOLVED_STALE") {
+                return;
+            }
+            expect(result.price.effectiveDate).toBe(priceDate);
+            expect(result.price.ageInCalendarDays).toBe(3);
         });
     });
 

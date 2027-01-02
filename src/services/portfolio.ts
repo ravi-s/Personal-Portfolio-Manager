@@ -6,7 +6,12 @@ import { UserRepository } from "../repositories/user.js";
 import { TransactionService } from "./transaction.js";
 import { SecurityRepository } from "../repositories/security.js";
 
-import { PriceResolver } from "./price-resolver.js";
+import {
+    NseEquityFreshnessPolicy,
+    PriceResolver,
+    type PriceResolutionDependencies,
+} from "./price-resolver.js";
+import { WeekdayTradingCalendar } from "./weekday-trading-calendar.js";
 import { currentIstDate } from "../utils/date.js";
 import type Database from "better-sqlite3";
 
@@ -23,7 +28,8 @@ type PortfolioValuationPosition = {
     | "MISSING_SECURITY"
     | "MISSING_LISTING"
     | "MISSING_PRICE"
-    | "MISSING_NAV";
+    | "MISSING_NAV"
+    | "RESOLVED_STALE";
     price: number | null;
     price_effective_date: string | null;
     listing_id?: number;
@@ -59,13 +65,22 @@ export class PortfolioService {
     private readonly securityRepository: SecurityRepository;
     private readonly priceResolver: PriceResolver;
 
-    constructor(private readonly db: Database.Database) {
+    constructor(
+        private readonly db: Database.Database,
+        priceResolutionDependencies?: PriceResolutionDependencies
+    ) {
         this.transactionService = new TransactionService(db);
         this.portfolioRepository = new PortfolioRepository(db);
         this.holdingRepository = new HoldingRepository(db);
         this.userRepository = new UserRepository();
         this.securityRepository = new SecurityRepository(db);
-        this.priceResolver = new PriceResolver(db);
+        // Preserve direct construction while keeping freshness checks enabled;
+        // the application composition root supplies its calendar explicitly.
+        const freshnessDependencies = priceResolutionDependencies ?? {
+            equityFreshnessPolicy: new NseEquityFreshnessPolicy(),
+            tradingCalendar: new WeekdayTradingCalendar(),
+        };
+        this.priceResolver = new PriceResolver(db, freshnessDependencies);
     }
 
     createPortfolio(userId: number, name: string) {
@@ -177,7 +192,10 @@ export class PortfolioService {
                     exchangeCode,
                 });
 
-                if (outcome.status !== "RESOLVED") {
+                if (
+                    outcome.status !== "RESOLVED" &&
+                    outcome.status !== "RESOLVED_STALE"
+                ) {
                     return {
                         security_id: holding.security_id,
                         security_name: security?.name ?? null,
@@ -200,7 +218,9 @@ export class PortfolioService {
                     isin: security?.isin ?? null,
                     asset_type: assetType?.asset_type ?? null,
                     quantity: holding.quantity,
-                    valuation_status: "VALUED",
+                    valuation_status: outcome.status === "RESOLVED_STALE"
+                        ? "RESOLVED_STALE"
+                        : "VALUED",
                     price: resolvedPrice.value,
                     price_effective_date: resolvedPrice.effectiveDate,
 
